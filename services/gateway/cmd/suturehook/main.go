@@ -13,6 +13,8 @@ import (
 
 	"suturehook/gateway/internal/config"
 	gatewayhttp "suturehook/gateway/internal/http"
+	"suturehook/gateway/internal/security"
+	"suturehook/gateway/internal/store"
 )
 
 func main() {
@@ -22,9 +24,33 @@ func main() {
 		os.Exit(1)
 	}
 
+	rootCtx, rootCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer rootCancel()
+
+	var db *store.Store
+	if cfg.DatabaseURL != "" {
+		opened, err := store.Connect(rootCtx, cfg.DatabaseURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "database: %v\n", err)
+			os.Exit(1)
+		}
+		db = opened
+		defer db.Close()
+	}
+
+	var box *security.Box
+	if len(cfg.PayloadKey) == 32 {
+		opened, err := security.NewBox(cfg.PayloadKey)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "payload key: %v\n", err)
+			os.Exit(1)
+		}
+		box = opened
+	}
+
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           gatewayhttp.New(cfg),
+		Handler:           gatewayhttp.New(cfg, gatewayhttp.Dependencies{Store: db, Box: box}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

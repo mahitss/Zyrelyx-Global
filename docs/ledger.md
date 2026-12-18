@@ -39,3 +39,61 @@ Monorepo boundaries for the Go gateway, Rust policy engine, Go demo consumer, an
 - Payload transformation, signature checks, healing runs, and the topology canvas are later milestones.
 - Push the feature branch before CI can be observed.
 - A C compiler that can compile, not only link, is required before `-race` works on this Windows host.
+
+## M001.2 — Core data plane
+
+- Date: 2026-12-19
+- Branch: `feat/m001-2-core-data-plane`
+- Starting SHA: `eb394c9f62d26a77269a158ef49dab99483c6fa3` on `main`
+
+### Scope
+
+Postgres-backed gateway ingress. HMAC-SHA256 verification, AES-256-GCM payload encryption, deterministic redaction, downstream proxy, and DLQ quarantine with audit rows.
+
+### Decisions
+
+- `routes.upstream_secret_hash` stores SHA-256 hex of the signing secret. `routes.upstream_secret_enc` stores the secret as AES-256-GCM ciphertext so signatures can be checked after restart. List APIs return neither.
+- `webhook_events.status` gained `received` so a row can exist before the forward attempt. Migration `002_ingress_status_and_secret.sql`.
+- `PAYLOAD_ENC_KEY` must decode to 32 bytes (64 hex chars or standard base64) whenever it is set. Dev may leave it empty; ingress then returns 503 instead of storing plaintext.
+- Loopback and private downstreams are allowed only in dev or with `DOWNSTREAM_ALLOW_PRIVATE=true`. Link-local addresses are always rejected.
+- The control API is not authenticated yet.
+
+### Verification
+
+Host `go test ./...` passed for api, config, health, http, ingress, and security.
+
+`docker run ... golang:1.27 sh -c "go vet ./... && go test -race ./... && go build -o /tmp/suturehook ./cmd/suturehook"` exited 0:
+
+```text
+ok  	suturehook/gateway/internal/api	1.091s
+ok  	suturehook/gateway/internal/config	1.217s
+ok  	suturehook/gateway/internal/e2e	1.285s
+ok  	suturehook/gateway/internal/health	1.272s
+ok  	suturehook/gateway/internal/http	1.056s
+ok  	suturehook/gateway/internal/http/middleware	1.067s
+ok  	suturehook/gateway/internal/ingress	1.769s
+ok  	suturehook/gateway/internal/security	3.079s
+```
+
+Demo consumer, same container command, exited 0:
+
+```text
+ok  	suturehook/demo-consumer/internal/webhook	1.081s
+```
+
+Live test `SUTUREHOOK_E2E=1 go test ./internal/e2e -count=1 -v` against Postgres 16 on port 54329 and demo-consumer on port 18081:
+
+```text
+=== RUN   TestLiveIngressAgainstPostgresAndConsumer
+--- PASS: TestLiveIngressAgainstPostgresAndConsumer (0.53s)
+PASS
+ok  	suturehook/gateway/internal/e2e	3.120s
+```
+
+That run created a route, saw `/readyz` report `db: ok`, delivered a valid order with 200, quarantined a string `amount_cents` as DLQ with 202, and listed the event with `***@example.com` and no `original_payload_enc`.
+
+### Follow-ups
+
+- `UpdateRouteStatus` is implemented and not covered by its own test.
+- Control-plane authentication is still absent.
+- GitHub Actions has not run on this branch.

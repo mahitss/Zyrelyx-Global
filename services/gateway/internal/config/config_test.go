@@ -40,7 +40,7 @@ func TestLoadDevAllowsMissingSecrets(t *testing.T) {
 	if len(cfg.AllowedOrigins) != 1 || cfg.AllowedOrigins[0] != "http://localhost:3000" {
 		t.Fatalf("origins = %#v", cfg.AllowedOrigins)
 	}
-	if cfg.DatabaseURL != "" || cfg.JWTSecret != "" || cfg.PayloadEncKey != "" {
+	if cfg.DatabaseURL != "" || cfg.JWTSecret != "" || len(cfg.PayloadKey) != 0 {
 		t.Fatal("dev mode stored unexpected secrets")
 	}
 	if strings.Contains(cfg.String(), "replace-with") {
@@ -79,12 +79,11 @@ func TestLoadProductionRequiresSecrets(t *testing.T) {
 }
 
 func TestLoadProductionRejectsPlaceholderAndWildcard(t *testing.T) {
-	secret := strings.Repeat("a", 32)
 	setEnv(t, map[string]string{
 		"APP_ENV":           "production",
 		"DATABASE_URL":      "postgres://suturehook:local-dev-only@localhost:5432/suturehook?sslmode=disable",
 		"JWT_SECRET":        "replace-with-at-least-32-random-characters",
-		"PAYLOAD_ENC_KEY":   secret,
+		"PAYLOAD_ENC_KEY":   strings.Repeat("ab", 32),
 		"ALLOWED_ORIGINS":   "*",
 		"GATEWAY_PORT":      "8080",
 		"POLICY_ENGINE_URL": "http://policy-engine:8090",
@@ -108,7 +107,7 @@ func TestLoadProductionAcceptsExplicitSecrets(t *testing.T) {
 		"APP_ENV":           "production",
 		"DATABASE_URL":      "postgresql://suturehook:local-dev-only@db.internal:5432/suturehook",
 		"JWT_SECRET":        strings.Repeat("j", 32),
-		"PAYLOAD_ENC_KEY":   strings.Repeat("k", 32),
+		"PAYLOAD_ENC_KEY":   strings.Repeat("ab", 32),
 		"ALLOWED_ORIGINS":   "https://console.example.com, http://localhost:3000",
 		"GATEWAY_PORT":      "9090",
 		"POLICY_ENGINE_URL": "https://policy.internal:8090",
@@ -124,7 +123,7 @@ func TestLoadProductionAcceptsExplicitSecrets(t *testing.T) {
 	if cfg.Port != "9090" {
 		t.Fatalf("port = %s", cfg.Port)
 	}
-	if cfg.JWTSecret != strings.Repeat("j", 32) || cfg.PayloadEncKey != strings.Repeat("k", 32) {
+	if cfg.JWTSecret != strings.Repeat("j", 32) || len(cfg.PayloadKey) != 32 {
 		t.Fatal("secrets were not preserved")
 	}
 	if len(cfg.AllowedOrigins) != 2 {
@@ -140,7 +139,7 @@ func TestLoadRejectsShortSecretAndBadPort(t *testing.T) {
 		"APP_ENV":         "staging",
 		"DATABASE_URL":    "mysql://localhost/suturehook",
 		"JWT_SECRET":      strings.Repeat("j", 31),
-		"PAYLOAD_ENC_KEY": strings.Repeat("k", 32),
+		"PAYLOAD_ENC_KEY": strings.Repeat("ab", 32),
 		"ALLOWED_ORIGINS": "https://console.example.com",
 		"GATEWAY_PORT":    "70000",
 	})

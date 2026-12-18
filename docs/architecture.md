@@ -4,7 +4,7 @@ M001.1 draws a hard line between deterministic code and future agent orchestrati
 
 ## ADR-001 — Four deployable boundaries
 
-- **Gateway (Go).** Accepts HTTP, validates configuration, applies transport policy (headers, CORS, request id, rate limit), and exposes health. It does not evaluate transform rules and it does not call an LLM.
+- **Gateway (Go).** Accepts HTTP, validates configuration, applies transport policy, and proxies signed webhooks. It stores routes, redacted events, and audit rows in Postgres. It does not evaluate transform rules and it does not call an LLM.
 - **Policy engine (Rust).** Pure functions over rule structs: path validation and blast-radius scoring. The binary's HTTP listener is a health probe outside the library. The library has no socket, filesystem, or database API.
 - **Demo consumer (Go).** A stand-in downstream. It enforces one order contract and deduplicates in memory. It is not the system of record.
 - **Web console (Next.js).** Renders operator chrome and the live gateway health probe. It does not invent route or healing state.
@@ -36,8 +36,29 @@ The local `POSTGRES_USER` in Docker is a superuser and bypasses RLS. That is loc
 
 `APP_ENV=dev` is the only mode that may boot without `DATABASE_URL`, `JWT_SECRET`, and `PAYLOAD_ENC_KEY`. Unset, `production`, and `staging` all require those values, reject placeholders, and require an explicit origin list. `ALLOWED_ORIGINS=*` is invalid in every mode.
 
-The gateway does not open a database pool yet. Readiness must not be read as proof that Postgres is reachable.
+`GET /readyz` pings Postgres. With no `DATABASE_URL` in dev it returns `503 {"status":"degraded","db":"unconfigured"}`. A failed ping returns 503. It never reports ready when the database is down.
 
-## Out of scope for M001.1
+## Ingress and control API (M001.2)
 
-Payload transformation, signature verification, healing runs, approval workflow, authentication of the console, and the Three.js topology canvas.
+`POST /ingress/{slug}` is the data-plane proxy.
+
+1. The body is limited to 1 MiB.
+2. The route is loaded by slug. Unknown routes return 404. `paused` and `quarantined` return 423.
+3. `X-SutureHook-Signature` must be `sha256=<hex>` of HMAC-SHA256 over the raw body. Comparison uses `hmac.Equal`. A bad signature returns 401 and writes `signature.rejected` to `audit_logs`. Nothing is forwarded.
+4. `routes.upstream_secret_hash` is the hex SHA-256 of the signing secret. `routes.upstream_secret_enc` is that same secret encrypted with AES-256-GCM under `PAYLOAD_ENC_KEY`. The list APIs never return either value.
+5. The idempotency key is the `Idempotency-Key` header, or the SHA-256 hex of the raw body when the header is absent. A duplicate returns `200 {"status":"deduplicated"}` and is not forwarded again.
+6. The original body is encrypted (12-byte nonce prepended, then base64) into `original_payload_enc`. A redacted JSON object is stored in `redacted_payload`. Sensitive keys become `[REDACTED_SECRET]`, token-shaped strings become `[REDACTED_TOKEN]`, and emails keep only the domain as `***@example.com`.
+7. A 2xx from `downstream_url` marks the event `delivered` and the proxy returns 200. A 4xx, 5xx, timeout, or network error marks it `dlq`, writes `event.quarantined_dlq`, and returns `202 {"status":"quarantined","event_id":"...","reason":"..."}`.
+
+Control routes, all unauthenticated in this milestone:
+
+- `POST /api/routes` creates a route and audits `route.created`. `downstream_url` must be `http` or `https` with a host. Loopback, private addresses, and names such as `localhost` or `demo-consumer` are accepted only when `APP_ENV=dev` or `DOWNSTREAM_ALLOW_PRIVATE=true`. Link-local addresses are always rejected.
+- `GET /api/routes`
+- `GET /api/events?route_id=&status=&limit=` returns `redacted_payload` only.
+- `GET /api/audit-logs?limit=`
+
+`PAYLOAD_ENC_KEY` is 64 hex characters or standard base64 for exactly 32 bytes.
+
+## Still out of scope
+
+Payload transformation, healing runs, approval workflow, authentication of the console and control API, and the Three.js topology canvas. No service calls an LLM.

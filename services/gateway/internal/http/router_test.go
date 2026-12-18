@@ -21,7 +21,7 @@ func testConfig() config.Config {
 }
 
 func TestHealthzThroughMiddleware(t *testing.T) {
-	handler := New(testConfig())
+	handler := New(testConfig(), Dependencies{})
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	req.Header.Set("Origin", "http://localhost:3000")
 	req.Header.Set("X-Request-Id", "req-123456")
@@ -50,13 +50,13 @@ func TestHealthzThroughMiddleware(t *testing.T) {
 }
 
 func TestRequestIDReplacedWhenUnsafe(t *testing.T) {
-	handler := New(testConfig())
+	handler := New(testConfig(), Dependencies{})
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	req.Header.Set("X-Request-Id", "bad id\n")
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
-	if rr.Code != http.StatusOK {
+	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	got := rr.Header().Get("X-Request-Id")
@@ -66,7 +66,7 @@ func TestRequestIDReplacedWhenUnsafe(t *testing.T) {
 }
 
 func TestOptionsPreflight(t *testing.T) {
-	handler := New(testConfig())
+	handler := New(testConfig(), Dependencies{})
 	req := httptest.NewRequest(http.MethodOptions, "/healthz", nil)
 	req.Header.Set("Origin", "http://localhost:3000")
 	rr := httptest.NewRecorder()

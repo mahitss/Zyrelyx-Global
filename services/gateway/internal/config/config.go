@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"suturehook/gateway/internal/security"
 )
 
 const (
@@ -21,22 +23,23 @@ const (
 
 // Config is the validated gateway configuration. String redacts secrets.
 type Config struct {
-	Env             string
-	Dev             bool
-	Port            string
-	DatabaseURL     string
-	JWTSecret       string
-	PayloadEncKey   string
-	AllowedOrigins  []string
-	PolicyEngineURL string
-	RateLimitRPS    float64
-	RateLimitBurst  float64
+	Env                    string
+	Dev                    bool
+	Port                   string
+	DatabaseURL            string
+	JWTSecret              string
+	PayloadKey             []byte
+	AllowPrivateDownstream bool
+	AllowedOrigins         []string
+	PolicyEngineURL        string
+	RateLimitRPS           float64
+	RateLimitBurst         float64
 }
 
 // String omits secret values.
 func (c Config) String() string {
-	return fmt.Sprintf("env=%s port=%s origins=%d database_set=%t policy_engine_set=%t",
-		c.Env, c.Port, len(c.AllowedOrigins), c.DatabaseURL != "", c.PolicyEngineURL != "")
+	return fmt.Sprintf("env=%s port=%s origins=%d database_set=%t payload_key_set=%t policy_engine_set=%t allow_private_downstream=%t",
+		c.Env, c.Port, len(c.AllowedOrigins), c.DatabaseURL != "", len(c.PayloadKey) == 32, c.PolicyEngineURL != "", c.AllowPrivateDownstream)
 }
 
 // Load reads environment variables. APP_ENV must be set. Only the exact value
@@ -62,7 +65,27 @@ func Load() (Config, error) {
 
 	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	jwtSecret := os.Getenv("JWT_SECRET")
-	payloadKey := os.Getenv("PAYLOAD_ENC_KEY")
+	payloadRaw := os.Getenv("PAYLOAD_ENC_KEY")
+	var payloadKey []byte
+	if strings.TrimSpace(payloadRaw) == "" {
+		if !dev {
+			problems = append(problems, errors.New("PAYLOAD_ENC_KEY is required"))
+		}
+	} else {
+		if !dev {
+			problems = append(problems, validateSecret("PAYLOAD_ENC_KEY", payloadRaw)...)
+		}
+		key, err := security.ParseKey(payloadRaw)
+		if err != nil {
+			problems = append(problems, err)
+		} else {
+			payloadKey = key
+		}
+	}
+	allowPrivate, err := parseBool(os.Getenv("DOWNSTREAM_ALLOW_PRIVATE"))
+	if err != nil {
+		problems = append(problems, err)
+	}
 	if !dev {
 		if databaseURL == "" {
 			problems = append(problems, errors.New("DATABASE_URL is required"))
@@ -70,7 +93,6 @@ func Load() (Config, error) {
 			problems = append(problems, errors.New("DATABASE_URL must be a postgres URL"))
 		}
 		problems = append(problems, validateSecret("JWT_SECRET", jwtSecret)...)
-		problems = append(problems, validateSecret("PAYLOAD_ENC_KEY", payloadKey)...)
 	} else if databaseURL != "" && !postgresURL(databaseURL) {
 		problems = append(problems, errors.New("DATABASE_URL must be a postgres URL"))
 	}
@@ -85,17 +107,29 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		Env:             env,
-		Dev:             dev,
-		Port:            port,
-		DatabaseURL:     databaseURL,
-		JWTSecret:       jwtSecret,
-		PayloadEncKey:   payloadKey,
-		AllowedOrigins:  origins,
-		PolicyEngineURL: policyURL,
-		RateLimitRPS:    defaultRateLimitRPS,
-		RateLimitBurst:  defaultBurst,
+		Env:                    env,
+		Dev:                    dev,
+		Port:                   port,
+		DatabaseURL:            databaseURL,
+		JWTSecret:              jwtSecret,
+		PayloadKey:             payloadKey,
+		AllowPrivateDownstream: allowPrivate,
+		AllowedOrigins:         origins,
+		PolicyEngineURL:        policyURL,
+		RateLimitRPS:           defaultRateLimitRPS,
+		RateLimitBurst:         defaultBurst,
 	}, nil
+}
+
+func parseBool(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false", "0", "no":
+		return false, nil
+	case "true", "1", "yes":
+		return true, nil
+	default:
+		return false, errors.New("DOWNSTREAM_ALLOW_PRIVATE is invalid")
+	}
 }
 
 func parsePort(raw, fallback string) (string, error) {
