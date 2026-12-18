@@ -10,6 +10,7 @@ import (
 	"suturehook/gateway/internal/health"
 	"suturehook/gateway/internal/http/middleware"
 	"suturehook/gateway/internal/ingress"
+	"suturehook/gateway/internal/replay"
 	"suturehook/gateway/internal/security"
 	"suturehook/gateway/internal/store"
 )
@@ -34,18 +35,24 @@ func New(cfg config.Config, deps Dependencies) http.Handler {
 
 	allowPrivate := cfg.Dev || cfg.AllowPrivateDownstream
 	if deps.Store != nil {
-		apiHandler := &api.Handler{Store: deps.Store, Box: deps.Box, AllowPrivate: allowPrivate}
+		apiHandler := &api.Handler{Store: deps.Store, Box: deps.Box, AllowPrivate: allowPrivate, Gate: deps.Store}
+		ingressHandler := ingress.NewHandler(deps.Store, deps.Box, allowPrivate)
 		if cfg.PolicyEngineURL != "" {
+			engine := healer.HTTPEvaluator{BaseURL: cfg.PolicyEngineURL}
 			apiHandler.Healer = &healer.Orchestrator{
 				Store:    deps.Store,
 				Provider: cfg.LLMProvider,
 				APIKey:   cfg.LLMAPIKey,
 				Model:    cfg.LLMModel,
-				Engine:   healer.HTTPEvaluator{BaseURL: cfg.PolicyEngineURL},
+				Engine:   engine,
+			}
+			ingressHandler.Engine = engine
+			apiHandler.Replay = &replay.Worker{
+				Store: deps.Store, Box: deps.Box, Engine: engine, AllowPrivate: allowPrivate,
 			}
 		}
 		mux.Handle("/api/", apiHandler)
-		mux.Handle("POST /ingress/{slug}", ingress.NewHandler(deps.Store, deps.Box, allowPrivate))
+		mux.Handle("POST /ingress/{slug}", ingressHandler)
 	}
 
 	limiter := middleware.NewRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst)

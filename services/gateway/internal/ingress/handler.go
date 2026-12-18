@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"suturehook/gateway/internal/healer"
 	"suturehook/gateway/internal/http/middleware"
 	"suturehook/gateway/internal/httpx"
 	"suturehook/gateway/internal/security"
@@ -29,6 +30,7 @@ type Repository interface {
 	InsertEvent(ctx context.Context, in store.NewEvent) (id string, duplicate bool, err error)
 	UpdateEventDelivery(ctx context.Context, id string, delivery store.Delivery) error
 	AppendAuditLog(ctx context.Context, in store.NewAudit) (int64, error)
+	GetActiveRules(ctx context.Context, routeID string, version int32) (json.RawMessage, error)
 }
 
 // Handler is the webhook reverse proxy.
@@ -37,6 +39,7 @@ type Handler struct {
 	Box          *security.Box
 	AllowPrivate bool
 	Client       *http.Client
+	Engine       healer.Evaluator
 }
 
 // NewHandler builds a handler with a 10 second downstream client.
@@ -151,7 +154,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, reason := h.forward(r, route.DownstreamURL, body, idem)
+	outbound := body
+	if route.ActiveTransformVersion != nil && *route.ActiveTransformVersion > 0 {
+		next, reason := h.applyActiveTransform(r.Context(), route, body)
+		if reason != "" {
+			h.quarantine(w, r, route.ID, eventID, 0, reason)
+			return
+		}
+		outbound = next
+	}
+	status, reason := h.forward(r, route.DownstreamURL, outbound, idem, false)
 	delivery := store.Delivery{ErrorReason: reason}
 	if status >= 200 && status < 300 {
 		code := int32(status)
@@ -170,35 +182,53 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.quarantine(w, r, route.ID, eventID, status, reason)
+}
+
+func (h *Handler) applyActiveTransform(ctx context.Context, route store.Route, body []byte) ([]byte, string) {
+	if h.Engine == nil {
+		return nil, "transform_unavailable"
+	}
+	rulesRaw, err := h.Store.GetActiveRules(ctx, route.ID, *route.ActiveTransformVersion)
+	if err != nil || len(rulesRaw) == 0 {
+		return nil, "transform_unavailable"
+	}
+	var rules []healer.Rule
+	if err := json.Unmarshal(rulesRaw, &rules); err != nil {
+		return nil, "transform_invalid"
+	}
+	report, err := h.Engine.Evaluate(ctx, rules, body, route.ExpectedSchema, schemaFieldCount(route.ExpectedSchema))
+	if err != nil || len(report.Transformed) == 0 || !report.Valid {
+		return nil, "transform_failed"
+	}
+	return report.Transformed, ""
+}
+
+func (h *Handler) quarantine(w http.ResponseWriter, r *http.Request, routeID, eventID string, status int, reason string) {
+	if reason == "" {
+		reason = "downstream_failed"
+	}
 	var code *int32
 	if status > 0 {
 		value := int32(status)
 		code = &value
 	}
-	delivery.Status = "dlq"
-	delivery.HTTPStatus = code
-	if reason == "" {
-		reason = "downstream_failed"
-		delivery.ErrorReason = reason
-	}
-	if err := h.Store.UpdateEventDelivery(r.Context(), eventID, delivery); err != nil {
+	if err := h.Store.UpdateEventDelivery(r.Context(), eventID, store.Delivery{
+		Status: "dlq", HTTPStatus: code, ErrorReason: reason,
+	}); err != nil {
 		log.Printf("ingress dlq update event=%s: %v", eventID, err)
 		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"})
 		return
 	}
 	h.audit(r.Context(), "event.quarantined_dlq", "webhook_event", eventID, map[string]any{
-		"route_id":    route.ID,
-		"http_status": status,
-		"reason":      reason,
+		"route_id": routeID, "http_status": status, "reason": reason,
 	})
 	httpx.JSON(w, http.StatusAccepted, map[string]any{
-		"status":   "quarantined",
-		"event_id": eventID,
-		"reason":   reason,
+		"status": "quarantined", "event_id": eventID, "reason": reason,
 	})
 }
 
-func (h *Handler) forward(r *http.Request, downstream string, body []byte, idem string) (int, string) {
+func (h *Handler) forward(r *http.Request, downstream string, body []byte, idem string, replayed bool) (int, string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, downstream, bytes.NewReader(body))
@@ -209,6 +239,9 @@ func (h *Handler) forward(r *http.Request, downstream string, body []byte, idem 
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Idempotency-Key", idem)
+	if replayed {
+		req.Header.Set("X-SutureHook-Replayed", "true")
+	}
 	resp, err := h.client().Do(req)
 	if err != nil {
 		if isTimeout(err) {
@@ -288,6 +321,31 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(buf[i:])
+}
+
+// NewDownstreamClient is the SSRF-guarded client used for downstream delivery.
+func NewDownstreamClient(allowPrivate bool) *http.Client {
+	return newClient(allowPrivate)
+}
+
+func schemaFieldCount(schema json.RawMessage) int {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(schema, &obj) != nil {
+		return 0
+	}
+	if types, ok := obj["types"]; ok {
+		var typed map[string]any
+		if json.Unmarshal(types, &typed) == nil {
+			return len(typed)
+		}
+	}
+	n := 0
+	for key := range obj {
+		if key != "required" && key != "types" {
+			n++
+		}
+	}
+	return n
 }
 
 func newClient(allowPrivate bool) *http.Client {

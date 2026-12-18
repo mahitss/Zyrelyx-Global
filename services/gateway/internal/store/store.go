@@ -23,6 +23,12 @@ var ErrNotFound = errors.New("not found")
 // ErrConflict is returned when a unique constraint rejects a write.
 var ErrConflict = errors.New("conflict")
 
+// ErrAlreadyDecided means an approval was already approved or rejected.
+var ErrAlreadyDecided = errors.New("already decided")
+
+// ErrInvalidState means the row is not in a state that allows the transition.
+var ErrInvalidState = errors.New("invalid state")
+
 // Store is a pgx connection pool.
 type Store struct {
 	pool *pgxpool.Pool

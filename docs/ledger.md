@@ -140,3 +140,55 @@ The healer tests cover `buyer_email` → `customer_email`, `"129.50"` as `intege
 - Healing SQL was not executed against Postgres in this pass. The orchestrator tests use an in-memory repository.
 - A live OpenRouter or Gemini call was not made.
 - Replay of an auto-staged transform is M002.2.
+
+## M002.2 — Approval, replay, and hot-patch
+
+- Date: 2026-12-19
+- Branch: `feat/m002-2-replay-and-hotpatch`
+- Starting SHA: `539328a375d13683fa2fb5d64e57eff015b2d087` on `main`
+
+### Scope
+
+Transactional approval decisions, canary DLQ replay through the Rust sandbox, promotion of the active transform, ordered DLQ drain, ingress hot-patch, and rollback. The Postgres round-trip for healing runs, transform versions, and approvals is included in the live test.
+
+### Decisions
+
+- Approval, promotion, and rollback each run in one database transaction and append an audit row in that same transaction.
+- A second decision, a non-staged transform, or an empty DLQ returns 409. A failed canary does not promote the version and returns 422.
+- Replay decrypts `original_payload_enc` only inside the worker. The plaintext is not logged and is not returned by read APIs.
+- Ingress applies `routes.active_transform_version` through `POST /v1/evaluate` before forwarding. A sandbox failure quarantines the event.
+
+### Verification
+
+`golang:1.27` `go vet ./... && go test -race ./... && go build` exited 0:
+
+```text
+ok  	suturehook/gateway/internal/api	2.553s
+ok  	suturehook/gateway/internal/config	1.994s
+ok  	suturehook/gateway/internal/e2e	1.206s
+ok  	suturehook/gateway/internal/healer	2.550s
+ok  	suturehook/gateway/internal/health	1.128s
+ok  	suturehook/gateway/internal/http	1.051s
+ok  	suturehook/gateway/internal/http/middleware	1.102s
+ok  	suturehook/gateway/internal/ingress	1.449s
+ok  	suturehook/gateway/internal/replay	1.324s
+ok  	suturehook/gateway/internal/security	3.053s
+```
+
+Live test against Postgres 16, the Rust policy engine on port 18090, and the demo consumer:
+
+```text
+=== RUN   TestLiveHealApproveReplayHotPatchRollback
+--- PASS: TestLiveHealApproveReplayHotPatchRollback (1.86s)
+PASS
+ok  	suturehook/gateway/internal/e2e	4.455s
+```
+
+That run created a high-risk route, delivered a valid order, quarantined `buyer_email` plus `"129.50"`, healed it to `pending_approval`, approved it, rejected a second decision with 409, replayed the canary to `promoted`, hot-patched a second drifted order to `delivered`, and rolled the route back.
+
+No Rust changes, so `cargo test` was not re-run.
+
+### Follow-ups
+
+- The control API is still unauthenticated.
+- A live LLM provider call is still untested.

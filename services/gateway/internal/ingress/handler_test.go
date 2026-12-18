@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"suturehook/gateway/internal/healer"
 	"suturehook/gateway/internal/security"
 	"suturehook/gateway/internal/store"
 )
@@ -146,6 +147,7 @@ type fakeStore struct {
 	route  store.Route
 	events map[string]savedEvent
 	audits []store.NewAudit
+	rules  json.RawMessage
 }
 
 func (f *fakeStore) GetRouteBySlug(context.Context, string) (store.Route, error) {
@@ -174,6 +176,54 @@ func (f *fakeStore) UpdateEventDelivery(_ context.Context, id string, delivery s
 	key := strings.TrimPrefix(id, "event-")
 	f.events[key] = savedEvent{Status: delivery.Status}
 	return nil
+}
+
+func TestHotPatchTransformsBeforeForward(t *testing.T) {
+	var seen string
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		seen = string(raw)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer downstream.Close()
+	version := int32(1)
+	repo := &fakeStore{route: store.Route{
+		ID: "route-1", Slug: "orders", Status: "active", DownstreamURL: downstream.URL,
+		ActiveTransformVersion: &version, ExpectedSchema: json.RawMessage(`{"customer_email":"string"}`),
+	}, rules: json.RawMessage(`[{"op":"rename","from":"buyer_email","to":"customer_email"}]`)}
+	box, err := security.NewBox(bytes32(0x42))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := box.Encrypt([]byte("route-signing-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.route.UpstreamSecretEnc = enc
+	handler := NewHandler(repo, box, true)
+	handler.Client = downstream.Client()
+	handler.Engine = hotEngine{payload: json.RawMessage(`{"customer_email":"ada@example.com","amount_cents":12950,"currency":"USD"}`)}
+	body := []byte(`{"buyer_email":"ada@example.com","amount_cents":"129.50"}`)
+	rr := postIngress(handler, body, security.Sign([]byte("route-signing-secret"), body), "idem-hot")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(seen, "buyer_email") || !strings.Contains(seen, "customer_email") {
+		t.Fatalf("downstream saw %s", seen)
+	}
+}
+
+type hotEngine struct{ payload json.RawMessage }
+
+func (h hotEngine) Evaluate(context.Context, []healer.Rule, json.RawMessage, json.RawMessage, int) (healer.Report, error) {
+	return healer.Report{Transformed: h.payload, Valid: true, BlastRadius: 10, SafeToStage: true}, nil
+}
+
+func (f *fakeStore) GetActiveRules(context.Context, string, int32) (json.RawMessage, error) {
+	if f.rules == nil {
+		return nil, store.ErrNotFound
+	}
+	return f.rules, nil
 }
 
 func (f *fakeStore) AppendAuditLog(_ context.Context, in store.NewAudit) (int64, error) {

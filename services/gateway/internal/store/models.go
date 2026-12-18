@@ -23,15 +23,16 @@ type Route struct {
 
 // PublicRoute is safe to return from the control API.
 type PublicRoute struct {
-	ID             string          `json:"id"`
-	Slug           string          `json:"slug"`
-	Name           string          `json:"name"`
-	DownstreamURL  string          `json:"downstream_url"`
-	ExpectedSchema json.RawMessage `json:"expected_schema"`
-	RiskTier       string          `json:"risk_tier"`
-	Status         string          `json:"status"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	ID                     string          `json:"id"`
+	Slug                   string          `json:"slug"`
+	Name                   string          `json:"name"`
+	DownstreamURL          string          `json:"downstream_url"`
+	ExpectedSchema         json.RawMessage `json:"expected_schema"`
+	RiskTier               string          `json:"risk_tier"`
+	Status                 string          `json:"status"`
+	ActiveTransformVersion *int32          `json:"active_transform_version,omitempty"`
+	CreatedAt              time.Time       `json:"created_at"`
+	UpdatedAt              time.Time       `json:"updated_at"`
 }
 
 // Public returns the route without signing-secret fields.
@@ -41,15 +42,16 @@ func (r Route) Public() PublicRoute {
 		schema = json.RawMessage(`{}`)
 	}
 	return PublicRoute{
-		ID:             r.ID,
-		Slug:           r.Slug,
-		Name:           r.Name,
-		DownstreamURL:  r.DownstreamURL,
-		ExpectedSchema: schema,
-		RiskTier:       r.RiskTier,
-		Status:         r.Status,
-		CreatedAt:      r.CreatedAt,
-		UpdatedAt:      r.UpdatedAt,
+		ID:                     r.ID,
+		Slug:                   r.Slug,
+		Name:                   r.Name,
+		DownstreamURL:          r.DownstreamURL,
+		ExpectedSchema:         schema,
+		RiskTier:               r.RiskTier,
+		Status:                 r.Status,
+		ActiveTransformVersion: r.ActiveTransformVersion,
+		CreatedAt:              r.CreatedAt,
+		UpdatedAt:              r.UpdatedAt,
 	}
 }
 

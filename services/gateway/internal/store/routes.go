@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -53,7 +54,7 @@ func (s *Store) ListRoutes(ctx context.Context, limit int) ([]PublicRoute, error
 		limit = 50
 	}
 	const query = `
-		SELECT id::text, slug, name, downstream_url, expected_schema, risk_tier, status, created_at, updated_at
+		SELECT id::text, slug, name, downstream_url, expected_schema, risk_tier, status, active_transform_version, created_at, updated_at
 		FROM routes
 		ORDER BY created_at DESC
 		LIMIT $1`
@@ -67,7 +68,7 @@ func (s *Store) ListRoutes(ctx context.Context, limit int) ([]PublicRoute, error
 		var route PublicRoute
 		if err := rows.Scan(
 			&route.ID, &route.Slug, &route.Name, &route.DownstreamURL, &route.ExpectedSchema,
-			&route.RiskTier, &route.Status, &route.CreatedAt, &route.UpdatedAt,
+			&route.RiskTier, &route.Status, &route.ActiveTransformVersion, &route.CreatedAt, &route.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -77,6 +78,30 @@ func (s *Store) ListRoutes(ctx context.Context, limit int) ([]PublicRoute, error
 		out = []PublicRoute{}
 	}
 	return out, rows.Err()
+}
+
+// GetRouteDelivery loads the downstream URL and schema without secret columns.
+func (s *Store) GetRouteDelivery(ctx context.Context, id string) (string, json.RawMessage, error) {
+	var downstream string
+	var schema json.RawMessage
+	err := s.pool.QueryRow(ctx, `
+		SELECT downstream_url, expected_schema FROM routes WHERE id = $1::uuid`, id).Scan(&downstream, &schema)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
+	return downstream, schema, err
+}
+
+// GetActiveRules returns the JSON rule array for the route's active version.
+func (s *Store) GetActiveRules(ctx context.Context, routeID string, version int32) (json.RawMessage, error) {
+	var rules json.RawMessage
+	err := s.pool.QueryRow(ctx, `
+		SELECT rules FROM transform_versions
+		WHERE route_id = $1::uuid AND version = $2 AND status = 'active'`, routeID, version).Scan(&rules)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return rules, err
 }
 
 // UpdateRouteStatus sets active, paused, or quarantined.

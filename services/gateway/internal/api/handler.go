@@ -46,6 +46,8 @@ type Handler struct {
 	Box          *security.Box
 	AllowPrivate bool
 	Healer       Healer
+	Gate         Gate
+	Replay       Replayer
 }
 
 // ServeHTTP dispatches the control-plane routes.
@@ -68,6 +70,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.healEvent(w, r, id)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/healing-runs/"):
 		h.getHealing(w, r, strings.TrimPrefix(r.URL.Path, "/api/healing-runs/"))
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/approvals/") && strings.HasSuffix(r.URL.Path, "/decision"):
+		h.decideApproval(w, r, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/approvals/"), "/decision"))
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/routes/") && strings.HasSuffix(r.URL.Path, "/rollback"):
+		h.rollbackRoute(w, r, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/routes/"), "/rollback"))
+	case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/transforms/") && strings.HasSuffix(r.URL.Path, "/replay"):
+		h.replayTransform(w, r)
 	default:
 		httpx.JSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 	}

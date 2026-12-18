@@ -69,8 +69,20 @@ The Go healer is an explicit state machine:
 
 The contract agent diffs `redacted_payload` against `expected_schema`. The synthesizer asks OpenRouter or Gemini only when `LLM_PROVIDER` is set and a key is present. Every provider error, missing key, or illegal operation falls back to deterministic rules. The prompt is built from the redacted payload, the schema, and the diff. `original_payload_enc` is not a function argument. The verifier posts that same redacted JSON to the Rust sandbox. A low-risk route with a score of 35 or less and a valid verification is `auto_staged`. Anything else that still verifies becomes `pending_approval` and inserts an `approvals` row. Failures stay `failed`.
 
-`POST /api/events/{id}/heal` runs that machine for a DLQ event. `GET /api/healing-runs`, `GET /api/healing-runs/{id}`, and `GET /api/approvals` read the records. The control API is still unauthenticated.
+`POST /api/events/{id}/heal` runs that machine for a DLQ event. `GET /api/healing-runs`, `GET /api/healing-runs/{id}`, and `GET /api/approvals` read the records.
+
+## Approval, replay, and hot-patch (M002.2)
+
+`POST /api/approvals/{id}/decision` with `{"decision":"approved"|"rejected","decided_by":"...","note":"..."}` updates the approval, the transform version, and the healing run in one transaction. Approved moves the version to `staged` and the run to `completed`. Rejected marks both rejected and failed. A second decision returns 409.
+
+`POST /api/routes/{id}/transforms/{transform_id}/replay` accepts only `staged` or `active` versions. It decrypts the oldest DLQ payload in memory, runs `POST /v1/evaluate`, and forwards the transformed body with the original `Idempotency-Key` and `X-SutureHook-Replayed: true`. A canary `2xx` promotes that version to `active`, sets `routes.active_transform_version`, marks the canary delivered, and drains the rest of the DLQ in `created_at` order. A canary failure leaves the version unpromoted, keeps the event in `dlq`, audits `canary.failed`, and returns 422.
+
+While a route has an active version, `POST /ingress/{slug}` applies those rules through the same sandbox before forwarding. If the sandbox is unreachable or the transformed payload fails schema validation, the event is quarantined instead of being sent downstream.
+
+`POST /api/routes/{id}/rollback` marks the active version `rolled_back` and points the route at the previous rolled-back version, or clears the pointer when there is none. It audits `transform.rolled_back`.
+
+Decrypted payloads are not logged and are not returned by read APIs. The control API is still unauthenticated.
 
 ## Still out of scope
 
-Replay of an auto-staged transform, approval decisions, console authentication, and the Three.js topology canvas.
+Console authentication and the Three.js topology canvas.
