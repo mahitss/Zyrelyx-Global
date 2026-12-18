@@ -1,0 +1,211 @@
+// Package config loads process configuration and refuses to boot in a non-dev
+// environment when required secrets are missing or still set to placeholders.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+const (
+	defaultPort         = "8080"
+	defaultDevOrigin    = "http://localhost:3000"
+	defaultRateLimitRPS = 10
+	defaultBurst        = 20
+	minSecretLength     = 32
+)
+
+// Config is the validated gateway configuration. String redacts secrets.
+type Config struct {
+	Env             string
+	Dev             bool
+	Port            string
+	DatabaseURL     string
+	JWTSecret       string
+	PayloadEncKey   string
+	AllowedOrigins  []string
+	PolicyEngineURL string
+	RateLimitRPS    float64
+	RateLimitBurst  float64
+}
+
+// String omits secret values.
+func (c Config) String() string {
+	return fmt.Sprintf("env=%s port=%s origins=%d database_set=%t policy_engine_set=%t",
+		c.Env, c.Port, len(c.AllowedOrigins), c.DatabaseURL != "", c.PolicyEngineURL != "")
+}
+
+// Load reads environment variables. APP_ENV must be set. Only the exact value
+// "dev" relaxes secret requirements. Every other value fail-closes.
+func Load() (Config, error) {
+	env := strings.TrimSpace(os.Getenv("APP_ENV"))
+	dev := env == "dev"
+
+	var problems []error
+	if env == "" {
+		problems = append(problems, errors.New("APP_ENV is required"))
+	}
+
+	port, err := parsePort(os.Getenv("GATEWAY_PORT"), defaultPort)
+	if err != nil {
+		problems = append(problems, err)
+	}
+
+	policyURL, err := parseOptionalHTTPURL(os.Getenv("POLICY_ENGINE_URL"))
+	if err != nil {
+		problems = append(problems, err)
+	}
+
+	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	jwtSecret := os.Getenv("JWT_SECRET")
+	payloadKey := os.Getenv("PAYLOAD_ENC_KEY")
+	if !dev {
+		if databaseURL == "" {
+			problems = append(problems, errors.New("DATABASE_URL is required"))
+		} else if !postgresURL(databaseURL) {
+			problems = append(problems, errors.New("DATABASE_URL must be a postgres URL"))
+		}
+		problems = append(problems, validateSecret("JWT_SECRET", jwtSecret)...)
+		problems = append(problems, validateSecret("PAYLOAD_ENC_KEY", payloadKey)...)
+	} else if databaseURL != "" && !postgresURL(databaseURL) {
+		problems = append(problems, errors.New("DATABASE_URL must be a postgres URL"))
+	}
+
+	origins, err := parseOrigins(os.Getenv("ALLOWED_ORIGINS"), dev)
+	if err != nil {
+		problems = append(problems, err)
+	}
+
+	if len(problems) > 0 {
+		return Config{}, errors.Join(problems...)
+	}
+
+	return Config{
+		Env:             env,
+		Dev:             dev,
+		Port:            port,
+		DatabaseURL:     databaseURL,
+		JWTSecret:       jwtSecret,
+		PayloadEncKey:   payloadKey,
+		AllowedOrigins:  origins,
+		PolicyEngineURL: policyURL,
+		RateLimitRPS:    defaultRateLimitRPS,
+		RateLimitBurst:  defaultBurst,
+	}, nil
+}
+
+func parsePort(raw, fallback string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 65535 {
+		return "", errors.New("GATEWAY_PORT is invalid")
+	}
+	return strconv.Itoa(n), nil
+}
+
+func postgresURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "postgres" || u.Scheme == "postgresql"
+}
+
+func validateSecret(name, value string) []error {
+	if strings.TrimSpace(value) == "" {
+		return []error{fmt.Errorf("%s is required", name)}
+	}
+	var problems []error
+	if len(value) < minSecretLength {
+		problems = append(problems, fmt.Errorf("%s must be at least %d characters", name, minSecretLength))
+	}
+	if strings.TrimSpace(value) != value || strings.ContainsAny(value, " \t\r\n") {
+		problems = append(problems, fmt.Errorf("%s must not contain whitespace", name))
+	}
+	if isPlaceholder(value) {
+		problems = append(problems, fmt.Errorf("%s must not be a placeholder", name))
+	}
+	return problems
+}
+
+func isPlaceholder(value string) bool {
+	folded := strings.ToLower(strings.TrimSpace(value))
+	for _, needle := range []string{
+		"replace-with",
+		"changeme",
+		"change-me",
+		"your-secret",
+		"dev-secret",
+		"placeholder",
+	} {
+		if strings.Contains(folded, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseOrigins(raw string, dev bool) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		if dev {
+			return []string{defaultDevOrigin}, nil
+		}
+		return nil, errors.New("ALLOWED_ORIGINS is required")
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, errors.New("ALLOWED_ORIGINS contains an empty origin")
+		}
+		if part == "*" || strings.Contains(part, "*") {
+			return nil, errors.New("ALLOWED_ORIGINS must not contain *")
+		}
+		origin, err := normalizeOrigin(part)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := seen[origin]; ok {
+			continue
+		}
+		seen[origin] = struct{}{}
+		origins = append(origins, origin)
+	}
+	if len(origins) == 0 {
+		return nil, errors.New("ALLOWED_ORIGINS is required")
+	}
+	return origins, nil
+}
+
+func normalizeOrigin(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("ALLOWED_ORIGINS contains an invalid origin %q", raw)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", fmt.Errorf("ALLOWED_ORIGINS contains an invalid origin %q", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+func parseOptionalHTTPURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("POLICY_ENGINE_URL must be an absolute http(s) URL")
+	}
+	return raw, nil
+}

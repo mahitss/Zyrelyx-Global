@@ -1,0 +1,4 @@
+# The gnu host on Windows links with a gcc that cannot see a full MinGW sysroot.
+# Rustup ships the CRT and import libs; this target uses them. Linux CI is unaffected.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

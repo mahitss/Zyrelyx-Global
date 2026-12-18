@@ -1,0 +1,71 @@
+# Local stack only. The database password is not a production secret.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: suturehook
+      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_DB: suturehook
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U suturehook -d suturehook"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  gateway:
+    build:
+      context: ./services/gateway
+    environment:
+      APP_ENV: dev
+      GATEWAY_PORT: "8080"
+      DATABASE_URL: postgres://suturehook:local-dev-only@postgres:5432/suturehook?sslmode=disable
+      POLICY_ENGINE_URL: http://policy-engine:8090
+      ALLOWED_ORIGINS: http://localhost:3000
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  policy-engine:
+    build:
+      context: ./services/policy-engine
+    environment:
+      POLICY_ENGINE_PORT: "8090"
+    ports:
+      - "8090:8090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8090/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  demo-consumer:
+    build:
+      context: ./services/demo-consumer
+    environment:
+      CONSUMER_PORT: "8081"
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  pgdata:

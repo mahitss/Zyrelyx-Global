@@ -1,0 +1,9 @@
+[package]
+name = "suturehook-policy-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Deterministic webhook contract scoring and rule validation"
+license = "MIT"
+
+[dependencies]
