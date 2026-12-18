@@ -112,6 +112,18 @@ func (f *fakeAPI) AppendAuditLog(_ context.Context, in store.NewAudit) (int64, e
 	return 1, nil
 }
 
+func (f *fakeAPI) ListHealingRuns(context.Context, string, int) ([]store.HealingRun, error) {
+	return []store.HealingRun{}, nil
+}
+
+func (f *fakeAPI) GetHealingRun(context.Context, string) (store.HealingRun, error) {
+	return store.HealingRun{}, store.ErrNotFound
+}
+
+func (f *fakeAPI) ListApprovals(context.Context, string, int) ([]store.Approval, error) {
+	return []store.Approval{}, nil
+}
+
 var errLeak = errString("secret material echoed")
 
 type errString string

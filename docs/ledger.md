@@ -97,3 +97,46 @@ That run created a route, saw `/readyz` report `db: ok`, delivered a valid order
 - `UpdateRouteStatus` is implemented and not covered by its own test.
 - Control-plane authentication is still absent.
 - GitHub Actions has not run on this branch.
+
+## M002.1 — Healing engine
+
+- Date: 2026-12-19
+- Branch: `feat/m002-1-healing-engine`
+- Starting SHA: `8ffa887c636d0fe5bf812a977d685dab16db3fcf` on `main`
+
+### Scope
+
+Rust `POST /v1/evaluate` executes rename, coerce, default, drop, and extract_nested. The Go healer diffs a DLQ event, synthesizes rules with a deterministic fallback, verifies them in the sandbox, and either auto-stages or opens an approval.
+
+### Decisions
+
+- Low risk and blast radius `<= 35`, with a valid adversarial report, ends in `auto_staged`. Every other successful verification ends in `pending_approval` and inserts `approvals.decision = 'pending'`.
+- `LLM_PROVIDER=deterministic`, a missing key, a provider error, or an illegal op all use the offline rules. The model request is built only from `redacted_payload`, the schema, and the diff.
+- The sandbox body cap is 256 KiB and the rule cap is 20. Scoring still uses the existing blast-radius function.
+- `integer_cents` treats a decimal string as dollars (`"129.50"` → `12950`) and leaves an integer value unchanged.
+
+### Verification
+
+`cargo test` in `services/policy-engine`: 9 passed, including the five transform ops, schema failure, unknown op, adversarial checks, blast-radius clamp, and `POST /v1/evaluate`. `cargo build` finished the dev profile.
+
+`golang:1.27` `go vet ./... && go test -race ./... && go build` exited 0:
+
+```text
+ok  	suturehook/gateway/internal/api	1.041s
+ok  	suturehook/gateway/internal/config	1.046s
+ok  	suturehook/gateway/internal/e2e	1.040s
+ok  	suturehook/gateway/internal/healer	1.097s
+ok  	suturehook/gateway/internal/health	1.036s
+ok  	suturehook/gateway/internal/http	1.033s
+ok  	suturehook/gateway/internal/http/middleware	1.034s
+ok  	suturehook/gateway/internal/ingress	1.082s
+ok  	suturehook/gateway/internal/security	3.036s
+```
+
+The healer tests cover `buyer_email` → `customer_email`, `"129.50"` as `integer_cents`, deterministic rules, rejection of op `exec`, low-risk `auto_staged`, and high-risk `pending_approval` with an approval row and a populated `agent_trace`.
+
+### Follow-ups
+
+- Healing SQL was not executed against Postgres in this pass. The orchestrator tests use an in-memory repository.
+- A live OpenRouter or Gemini call was not made.
+- Replay of an auto-staged transform is M002.2.

@@ -27,6 +27,7 @@ services:
       DATABASE_URL: postgres://suturehook:local-dev-only@postgres:5432/suturehook?sslmode=disable
       PAYLOAD_ENC_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
       POLICY_ENGINE_URL: http://policy-engine:8090
+      LLM_PROVIDER: deterministic
       ALLOWED_ORIGINS: http://localhost:3000
     ports:
       - "8080:8080"

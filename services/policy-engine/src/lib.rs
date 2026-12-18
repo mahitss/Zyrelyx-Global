@@ -1,9 +1,14 @@
-//! Deterministic contract scoring and structural rule checks.
+//! Deterministic contract scoring and a pure JSON transform sandbox.
 //!
-//! This crate does not read the filesystem, open sockets, or call a model.
-//! Payload transformation is not implemented here; callers get a score and a
-//! validation result only.
+//! The evaluator does not read the filesystem, open sockets, or call a model.
+//! HTTP lives in the binary. This library only transforms values it is given.
 #![forbid(unsafe_code)]
+
+mod transform;
+
+pub use transform::{
+    evaluate_body, handle_http, CoerceType, DeclarativeOp, MAX_EVAL_BODY, MAX_RULES,
+};
 
 use std::collections::BTreeSet;
 

@@ -6,6 +6,7 @@ import (
 
 	"suturehook/gateway/internal/api"
 	"suturehook/gateway/internal/config"
+	"suturehook/gateway/internal/healer"
 	"suturehook/gateway/internal/health"
 	"suturehook/gateway/internal/http/middleware"
 	"suturehook/gateway/internal/ingress"
@@ -34,6 +35,15 @@ func New(cfg config.Config, deps Dependencies) http.Handler {
 	allowPrivate := cfg.Dev || cfg.AllowPrivateDownstream
 	if deps.Store != nil {
 		apiHandler := &api.Handler{Store: deps.Store, Box: deps.Box, AllowPrivate: allowPrivate}
+		if cfg.PolicyEngineURL != "" {
+			apiHandler.Healer = &healer.Orchestrator{
+				Store:    deps.Store,
+				Provider: cfg.LLMProvider,
+				APIKey:   cfg.LLMAPIKey,
+				Model:    cfg.LLMModel,
+				Engine:   healer.HTTPEvaluator{BaseURL: cfg.PolicyEngineURL},
+			}
+		}
 		mux.Handle("/api/", apiHandler)
 		mux.Handle("POST /ingress/{slug}", ingress.NewHandler(deps.Store, deps.Box, allowPrivate))
 	}

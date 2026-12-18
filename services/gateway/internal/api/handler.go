@@ -35,6 +35,9 @@ type Repository interface {
 	ListEvents(ctx context.Context, filter store.EventFilter) ([]store.Event, error)
 	ListAuditLogs(ctx context.Context, limit int) ([]store.AuditEntry, error)
 	AppendAuditLog(ctx context.Context, in store.NewAudit) (int64, error)
+	ListHealingRuns(ctx context.Context, routeID string, limit int) ([]store.HealingRun, error)
+	GetHealingRun(ctx context.Context, id string) (store.HealingRun, error)
+	ListApprovals(ctx context.Context, decision string, limit int) ([]store.Approval, error)
 }
 
 // Handler serves /api/*.
@@ -42,6 +45,7 @@ type Handler struct {
 	Store        Repository
 	Box          *security.Box
 	AllowPrivate bool
+	Healer       Healer
 }
 
 // ServeHTTP dispatches the control-plane routes.
@@ -55,6 +59,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.listEvents(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/audit-logs":
 		h.listAudit(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/healing-runs":
+		h.listHealing(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/approvals":
+		h.listApprovals(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/events/") && strings.HasSuffix(r.URL.Path, "/heal"):
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/events/"), "/heal")
+		h.healEvent(w, r, id)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/healing-runs/"):
+		h.getHealing(w, r, strings.TrimPrefix(r.URL.Path, "/api/healing-runs/"))
 	default:
 		httpx.JSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 	}

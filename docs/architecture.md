@@ -59,6 +59,18 @@ Control routes, all unauthenticated in this milestone:
 
 `PAYLOAD_ENC_KEY` is 64 hex characters or standard base64 for exactly 32 bytes.
 
+## Healing engine (M002.1)
+
+The Rust library applies a closed set of declarative operations and nothing else: `rename`, `coerce` (`integer`, `integer_cents`, `string`, `boolean`), `default`, `drop`, and `extract_nested`. `POST /v1/evaluate` accepts at most 256 KiB and 20 rules. It returns the transformed object, schema errors, adversarial results for null fields, a missing key, an empty object, and a unicode value, plus the existing blast-radius score. The evaluator does not open sockets or read the filesystem. The binary is the only HTTP surface.
+
+The Go healer is an explicit state machine:
+
+`queued` → `contract_diff` → `synthesizing` → `verifying` → `auto_staged` or `pending_approval` or `failed`.
+
+The contract agent diffs `redacted_payload` against `expected_schema`. The synthesizer asks OpenRouter or Gemini only when `LLM_PROVIDER` is set and a key is present. Every provider error, missing key, or illegal operation falls back to deterministic rules. The prompt is built from the redacted payload, the schema, and the diff. `original_payload_enc` is not a function argument. The verifier posts that same redacted JSON to the Rust sandbox. A low-risk route with a score of 35 or less and a valid verification is `auto_staged`. Anything else that still verifies becomes `pending_approval` and inserts an `approvals` row. Failures stay `failed`.
+
+`POST /api/events/{id}/heal` runs that machine for a DLQ event. `GET /api/healing-runs`, `GET /api/healing-runs/{id}`, and `GET /api/approvals` read the records. The control API is still unauthenticated.
+
 ## Still out of scope
 
-Payload transformation, healing runs, approval workflow, authentication of the console and control API, and the Three.js topology canvas. No service calls an LLM.
+Replay of an auto-staged transform, approval decisions, console authentication, and the Three.js topology canvas.

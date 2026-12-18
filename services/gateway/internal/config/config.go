@@ -32,6 +32,9 @@ type Config struct {
 	AllowPrivateDownstream bool
 	AllowedOrigins         []string
 	PolicyEngineURL        string
+	LLMProvider            string
+	LLMAPIKey              string
+	LLMModel               string
 	RateLimitRPS           float64
 	RateLimitBurst         float64
 }
@@ -116,9 +119,36 @@ func Load() (Config, error) {
 		AllowPrivateDownstream: allowPrivate,
 		AllowedOrigins:         origins,
 		PolicyEngineURL:        policyURL,
+		LLMProvider:            llmProvider(os.Getenv("LLM_PROVIDER")),
+		LLMAPIKey:              llmAPIKey(os.Getenv("LLM_PROVIDER"), os.Getenv("OPENROUTER_API_KEY"), os.Getenv("GEMINI_API_KEY")),
+		LLMModel:               strings.TrimSpace(os.Getenv("LLM_MODEL")),
 		RateLimitRPS:           defaultRateLimitRPS,
 		RateLimitBurst:         defaultBurst,
 	}, nil
+}
+
+func llmProvider(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "deterministic":
+		return "deterministic"
+	case "openrouter":
+		return "openrouter"
+	case "gemini":
+		return "gemini"
+	default:
+		return "deterministic"
+	}
+}
+
+func llmAPIKey(provider, openrouter, gemini string) string {
+	switch llmProvider(provider) {
+	case "openrouter":
+		return strings.TrimSpace(openrouter)
+	case "gemini":
+		return strings.TrimSpace(gemini)
+	default:
+		return ""
+	}
 }
 
 func parseBool(raw string) (bool, error) {

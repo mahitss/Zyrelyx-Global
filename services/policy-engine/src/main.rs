@@ -50,40 +50,78 @@ fn serve(port: u16) -> std::io::Result<()> {
 }
 
 fn handle(mut stream: TcpStream) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-
-    let mut buf = [0u8; 4096];
-    let n = match stream.read(&mut buf) {
-        Ok(0) => return Ok(()),
-        Ok(n) => n,
-        Err(err) => return Err(err),
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 8192];
+    let cap = suturehook_policy_engine::MAX_EVAL_BODY + 8192;
+    loop {
+        if buf.len() > cap {
+            return write_json(&mut stream, 413, true, r#"{"error":"payload_too_large"}"#);
+        }
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if request_complete(&buf) {
+                    break;
+                }
+            }
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                break;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    if buf.is_empty() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let (method, path, body) = match split_request(&text) {
+        Some(parts) => parts,
+        None => return write_json(&mut stream, 400, true, r#"{"error":"bad_request"}"#),
     };
-    let text = String::from_utf8_lossy(&buf[..n]);
-    let line = text.lines().next().unwrap_or("");
-    let mut parts = line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let raw_path = parts.next().unwrap_or("");
-    let path = raw_path.split('?').next().unwrap_or("");
+    if body.len() > suturehook_policy_engine::MAX_EVAL_BODY {
+        return write_json(&mut stream, 413, true, r#"{"error":"payload_too_large"}"#);
+    }
+    let (status, response) = suturehook_policy_engine::handle_http(method, path, body.as_bytes());
+    write_json(&mut stream, status, method != "HEAD", &response)
+}
 
+fn request_complete(buf: &[u8]) -> bool {
+    let Some(split) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let header = String::from_utf8_lossy(&buf[..split]);
+    let length = header.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.eq_ignore_ascii_case("content-length") {
+            value.trim().parse::<usize>().ok()
+        } else {
+            None
+        }
+    });
+    match length {
+        Some(length) => buf.len() >= split + 4 + length,
+        None => true,
+    }
+}
+
+fn split_request(text: &str) -> Option<(&str, &str, &str)> {
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let mut lines = head.lines();
+    let request = lines.next()?;
+    let mut parts = request.split_whitespace();
+    let method = parts.next()?;
+    let raw_path = parts.next()?;
+    let path = raw_path.split('?').next().unwrap_or(raw_path);
     if method.is_empty() || path.is_empty() {
-        return write_json(&mut stream, 400, true, r#"{"error":"bad_request"}"#);
+        return None;
     }
-    if method != "GET" && method != "HEAD" {
-        return write_json(
-            &mut stream,
-            405,
-            method != "HEAD",
-            r#"{"error":"method_not_allowed"}"#,
-        );
-    }
-
-    let (status, body) = match path {
-        "/healthz" => (200, r#"{"status":"ok"}"#),
-        "/readyz" => (200, r#"{"status":"ready"}"#),
-        _ => (404, r#"{"error":"not_found"}"#),
-    };
-    write_json(&mut stream, status, method != "HEAD", body)
+    Some((method, path, body))
 }
 
 fn write_json(
