@@ -1,0 +1,56 @@
+"use client";
+
+import { formatJson } from "@/src/lib/api";
+import type { AuditEntry } from "@/src/lib/types";
+
+export function AuditLogPanel({
+  entries,
+  loading,
+  error,
+}: {
+  entries: AuditEntry[];
+  loading: boolean;
+  error: string;
+}) {
+  return (
+    <section className="panel" aria-labelledby="audit-title">
+      <div className="panel-head">
+        <h2 id="audit-title">Audit log</h2>
+        <p>Append-only hash chain. Read only.</p>
+      </div>
+      {loading ? <p className="muted">Loading audit log</p> : null}
+      {error ? <p className="form-error">{error}</p> : null}
+      {!loading && entries.length === 0 ? <p className="muted">No audit rows yet.</p> : null}
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Actor</th>
+              <th>Action</th>
+              <th>Resource</th>
+              <th>Entry hash</th>
+              <th>Prev hash</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((entry) => (
+              <tr key={entry.id}>
+                <td>{entry.id}</td>
+                <td>{entry.actor}</td>
+                <td>{entry.action}</td>
+                <td>
+                  {entry.resource_type}
+                  {entry.resource_id ? ` ${entry.resource_id}` : ""}
+                  <pre>{formatJson(entry.metadata)}</pre>
+                </td>
+                <td className="hash">{entry.entry_hash}</td>
+                <td className="hash">{entry.prev_hash}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

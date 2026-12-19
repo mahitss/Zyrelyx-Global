@@ -66,6 +66,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/api/auth/login":
 		h.login(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/auth/logout":
+		h.logout(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/auth/me":
 		h.me(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/ws/ticket":

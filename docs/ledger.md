@@ -268,3 +268,76 @@ The simulator test posts a valid order and gets ingress 200, then posts `drift_r
 - A live Postgres replay of two promoted transform versions was not run. The selection function used by rollback is unit-tested.
 - Live e2e tests were not re-run in this milestone. They now log in with `CONTROL_API_USER` and `CONTROL_API_PASSWORD` when `SUTUREHOOK_E2E=1`.
 - WebSocket tickets live in process memory and disappear on restart.
+
+## M003.2 — Control console, live topology, and operator workflow
+
+- Date: 2026-12-19
+- Branch: `feat/m003-2-console-ui`
+- Starting SHA: `545b374a57c468c399273057294f7c3c9ca439b3` on `feat/m003-1-auth-ws-simulator` (`main` was at the same commit)
+
+### Scope
+
+Login-gated Next.js console wired to the control API and `/ws/events`. Three.js topology, producer simulator, routes, DLQ heal, healing trace, approval and replay, rollback, and the audit log.
+
+### Decisions
+
+- The browser keeps the session in the `HttpOnly` cookie and sends `credentials: "include"`. The login JSON token is discarded.
+- `POST /api/auth/logout` clears that cookie. Logout is reachable without a valid session so an expired cookie can still be removed.
+- The websocket uses a fresh ticket on every connect and reconnects with backoff capped at 15 seconds.
+- Three.js loads only in the browser. WebGL failure falls back to a text path. Animation pauses when the document is hidden.
+- `three` and `@types/three` are the only new packages.
+- Console refreshes are coalesced so a burst of live events does not trip the gateway rate limit.
+
+### Verification
+
+`cd apps/web && npm run lint && npx tsc --noEmit && npm run build` exited 0. `npm run lint` and `npx tsc --noEmit` printed no diagnostics. Build output:
+
+```text
+> suturehook-web@0.1.0 build
+> next build
+
+▲ Next.js 16.5.3 (Turbopack)
+✓ Running next.config.ts took 449ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 6.0s
+  Running TypeScript ...
+  Finished TypeScript in 19.3s ...
+  Collecting page data using 5 workers ...
+  Generating static pages using 5 workers (0/4) ...
+  Generating static pages using 5 workers (1/4) 
+  Generating static pages using 5 workers (2/4) 
+  Generating static pages using 5 workers (3/4) 
+✓ Generating static pages using 5 workers (4/4) in 1047ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+└ ○ /icon.svg
+
+○  (Static)  prerendered as static content
+```
+
+The served console CSP included `connect-src 'self' http://localhost:18082 ws://localhost:18082`.
+
+Browser run against Postgres 16 on port 54329, the policy engine on 18090, the demo consumer on 18081, the gateway on 18082, and the console on 13000:
+
+- A wrong password showed `Username or password was rejected.`
+- Operator login opened the console. Gateway health was healthy and the stream was live.
+- The topology canvas mounted with a WebGL context.
+- Creating route `orders-console` listed it and wrote `route.created`.
+- Valid Order returned ingress status 200 and `delivered`. The event payload showed `***@example.com`. The topology label became `ingress.delivered`.
+- Drift: Rename + Type returned ingress status 202 and quarantined the event. The topology label became `ingress.quarantined`.
+- Heal Event produced a `pending_approval` run. The trace showed `contract_diff`, `synthesizing`, `verifying`, and `pending_approval`, with blast radius 48 and the proposed rename, coerce, and default rules.
+- Approve cleared the pending inbox and showed staged transform v1.
+- Canary Replay & Drain set `transform v1`, marked the drifted event `delivered`, and the topology label became `replay.completed`.
+- Rollback cleared the active transform and the topology label became `transform.rolled_back`.
+- At 390px width, `scrollWidth` and `clientWidth` were both 390.
+- Log out returned the login form, and a reload stayed on that form.
+
+### Follow-ups
+
+- The live browser pass used alternate ports because 3000 and 8080 were already taken.
+- Viewer-role button disabling was implemented and not exercised with a viewer login. The local control account was `operator`.
+- GitHub Actions was not run. This branch is not pushed.

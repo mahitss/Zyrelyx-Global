@@ -12,7 +12,7 @@ const cookieName = "suturehook_session"
 // Middleware authenticates /api/* except login and enforces RBAC.
 func Middleware(secret []byte, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/api/auth/login" {
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/auth/login" || r.URL.Path == "/api/auth/logout") {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -105,6 +105,18 @@ Outside `APP_ENV=dev`, startup fails unless `CONTROL_API_USER` is set and either
 
 Rollback of an active version reactivates the newest older version whose status is `rolled_back`. If there is no such version, `active_transform_version` is cleared.
 
+## Control console (M003.2)
+
+The Next.js console signs in with `POST /api/auth/login` and restores the session with `GET /api/auth/me`. Requests use `credentials: "include"` so the `HttpOnly` `suturehook_session` cookie is sent. The JWT from the login body is not stored. `POST /api/auth/logout` clears that cookie.
+
+After login the console requests a single-use ticket from `POST /api/ws/ticket` and opens `ws` or `wss` to `/ws/events?ticket=...`. A disconnect reconnects with backoff capped at 15 seconds. Live events refresh the route, event, healing, approval, and audit panels.
+
+The topology canvas is a client-only Three.js scene: upstream, gateway, policy sandbox, consumer, and DLQ. Pulses follow `ingress.delivered`, `ingress.quarantined`, `healing.updated`, `approval.decided`, `transform.promoted`, `replay.completed`, and `transform.rolled_back`. Animation pauses while `document.hidden` is true. If WebGL is unavailable the console shows the same path as text.
+
+Operator actions call the real control API: simulator send, route create and rollback, heal, approve or reject, and canary replay. Viewer sessions can read those panels and cannot press the mutating buttons. Event payloads shown in the console are the redacted records returned by `GET /api/events`.
+
+The console CSP `connect-src` allows `'self'`, the `NEXT_PUBLIC_GATEWAY_URL` origin, and the matching `ws` or `wss` origin.
+
 ## Still out of scope
 
-The console does not log in or open the websocket yet. The Three.js topology canvas is still unbuilt.
+No further console milestone is defined here.

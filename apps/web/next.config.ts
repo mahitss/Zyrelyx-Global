@@ -12,7 +12,18 @@ function gatewayOrigin(): string {
   }
 }
 
-const connectSrc = ["'self'", gatewayOrigin()].filter(Boolean).join(" ");
+function gatewaySocketOrigin(): string {
+  const origin = gatewayOrigin();
+  if (origin.startsWith("https://")) {
+    return `wss://${origin.slice("https://".length)}`;
+  }
+  if (origin.startsWith("http://")) {
+    return `ws://${origin.slice("http://".length)}`;
+  }
+  return "";
+}
+
+const connectSrc = ["'self'", gatewayOrigin(), gatewaySocketOrigin()].filter(Boolean).join(" ");
 
 // Next.js production bootstraps with an inline script. The nonce is static in
 // next.config headers, so script-src allows 'unsafe-inline' for that bootstrap

@@ -44,6 +44,14 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]string{"token": token, "sub": h.ControlUser, "role": role})
 }
 
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name: "suturehook_session", Value: "", Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: !h.Dev, MaxAge: -1,
+	})
+	httpx.JSON(w, http.StatusOK, map[string]string{"status": "signed_out"})
+}
+
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]string{"sub": auth.Subject(r.Context()), "role": auth.Role(r.Context())})
 }
