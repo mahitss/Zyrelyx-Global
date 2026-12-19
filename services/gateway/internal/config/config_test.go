@@ -14,6 +14,7 @@ func setEnv(t *testing.T, values map[string]string) {
 		"PAYLOAD_ENC_KEY",
 		"ALLOWED_ORIGINS",
 		"GATEWAY_PORT",
+		"PORT",
 		"POLICY_ENGINE_URL",
 		"CONTROL_API_USER",
 		"CONTROL_API_PASSWORD",
@@ -164,6 +165,21 @@ func TestLoadRejectsShortSecretAndBadPort(t *testing.T) {
 		if !strings.Contains(msg, needle) {
 			t.Errorf("error %q missing %s", msg, needle)
 		}
+	}
+}
+
+func TestLoadUsesPortWhenGatewayPortEmpty(t *testing.T) {
+	setEnv(t, map[string]string{
+		"APP_ENV": "dev",
+		"PORT":    "18082",
+	})
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Port != "18082" {
+		t.Fatalf("port = %s", cfg.Port)
 	}
 }
 

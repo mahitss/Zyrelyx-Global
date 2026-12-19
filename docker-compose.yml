@@ -38,12 +38,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      policy-engine:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/readyz"]
       interval: 5s
       timeout: 3s
       retries: 12
-      start_period: 5s
+      start_period: 10s
 
   policy-engine:
     build:

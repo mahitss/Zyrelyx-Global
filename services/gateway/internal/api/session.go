@@ -9,6 +9,18 @@ import (
 	"suturehook/gateway/internal/httpx"
 )
 
+func sessionCookie(value string, dev bool, maxAge int) *http.Cookie {
+	cookie := &http.Cookie{
+		Name: "suturehook_session", Value: value, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: false, MaxAge: maxAge,
+	}
+	if !dev {
+		cookie.SameSite = http.SameSiteNoneMode
+		cookie.Secure = true
+	}
+	return cookie
+}
+
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if len(h.Secret) == 0 || h.ControlUser == "" || (h.ControlPassword == "" && h.ControlPassHash == "") {
 		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "auth_unconfigured"})
@@ -37,18 +49,12 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "auth_unconfigured"})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: "suturehook_session", Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: !h.Dev,
-	})
+	http.SetCookie(w, sessionCookie(token, h.Dev, 0))
 	httpx.JSON(w, http.StatusOK, map[string]string{"token": token, "sub": h.ControlUser, "role": role})
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name: "suturehook_session", Value: "", Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: !h.Dev, MaxAge: -1,
-	})
+	http.SetCookie(w, sessionCookie("", h.Dev, -1))
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": "signed_out"})
 }
 

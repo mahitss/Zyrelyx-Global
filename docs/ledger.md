@@ -341,3 +341,84 @@ Browser run against Postgres 16 on port 54329, the policy engine on 18090, the d
 - The live browser pass used alternate ports because 3000 and 8080 were already taken.
 - Viewer-role button disabling was implemented and not exercised with a viewer login. The local control account was `operator`.
 - GitHub Actions was not run. This branch is not pushed.
+
+## M004.1 — Deployment readiness and release audit
+
+- Date: 2026-12-19
+- Branch: `feat/m004-1-release-readiness`
+- Starting SHA: `d31a8c6b223f02c087812dc58f5506b039a89560` on `feat/m003-2-console-ui` (`main` was at the same commit)
+
+### Scope
+
+Render Blueprint, production session-cookie flags, Compose health ordering, image builds, live health checks, secret scan, and the release report.
+
+### Decisions
+
+- Non-dev `suturehook_session` cookies use `SameSite=None; Secure` so a Vercel console can call a Render gateway. Dev stays `SameSite=Lax` without `Secure`.
+- Gateway, policy engine, and demo consumer listen on `PORT` when their own port variable is unset, which is what Render provides.
+- Compose gateway waits for Postgres and the policy engine, and its healthcheck calls `/readyz`.
+- `render.yaml` uses `sync: false` for secrets.
+
+### Verification
+
+`docker compose config` exited 0. `docker compose build` exited 0 and built the gateway, policy engine, and demo consumer images.
+
+`docker run --rm zyrelyxglobal-policy-engine --self-check`:
+
+```text
+self-check ok
+```
+
+Default `docker compose up -d --wait` failed because host port 8080 was already taken:
+
+```text
+listen tcp 0.0.0.0:8080: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.
+```
+
+With the gateway published on host port 18082, `docker compose up -d --wait` exited 0. Health checks:
+
+```text
+gateway /healthz HTTP 200 {"status":"ok"}
+gateway /readyz HTTP 200 {"status":"ready","db":"ok"}
+policy-engine /healthz HTTP 200 {"status":"ok"}
+demo-consumer /healthz HTTP 200 {"status":"ok"}
+```
+
+Live viewer check:
+
+```text
+GET /api/routes 200
+POST /api/routes 403
+anonymous GET /api/routes 401
+```
+
+`golang:1.27` `go vet ./... && go test -race ./... && go build ./...` exited 0:
+
+```text
+?   	suturehook/gateway/cmd/suturehook	[no test files]
+ok  	suturehook/gateway/internal/api	1.091s
+ok  	suturehook/gateway/internal/auth	1.047s
+ok  	suturehook/gateway/internal/config	1.071s
+ok  	suturehook/gateway/internal/e2e	1.056s
+ok  	suturehook/gateway/internal/healer	1.100s
+ok  	suturehook/gateway/internal/health	1.071s
+ok  	suturehook/gateway/internal/http	1.039s
+ok  	suturehook/gateway/internal/http/middleware	1.039s
+?   	suturehook/gateway/internal/httpx	[no test files]
+ok  	suturehook/gateway/internal/ingress	1.149s
+ok  	suturehook/gateway/internal/replay	1.096s
+ok  	suturehook/gateway/internal/security	3.052s
+ok  	suturehook/gateway/internal/simulator	1.097s
+ok  	suturehook/gateway/internal/store	1.062s
+ok  	suturehook/gateway/internal/ws	1.045s
+```
+
+Secret scan of `git ls-files` found redaction fixtures only. No `.env` file is tracked or present in git history. `docker compose down -v` removed the test containers and volume.
+
+GitHub Actions on `main` at `d31a8c6` succeeded in run `50511737405`.
+
+### Follow-ups
+
+- Hosted Vercel, Render, and Supabase deployment was not executed.
+- `README.md` still describes the M001.1 shell.
+- Verdict: Release Candidate.

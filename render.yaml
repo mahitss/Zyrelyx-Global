@@ -1,0 +1,56 @@
+# Render Blueprint for the three backend services. Secrets are entered in the
+# Render dashboard and are never stored in this file. The Next.js console is
+# deployed separately on Vercel with root directory apps/web.
+services:
+  - type: web
+    name: suturehook-policy-engine
+    runtime: docker
+    plan: free
+    dockerfilePath: ./services/policy-engine/Dockerfile
+    dockerContext: ./services/policy-engine
+    healthCheckPath: /healthz
+
+  - type: web
+    name: suturehook-demo-consumer
+    runtime: docker
+    plan: free
+    dockerfilePath: ./services/demo-consumer/Dockerfile
+    dockerContext: ./services/demo-consumer
+    healthCheckPath: /healthz
+
+  - type: web
+    name: suturehook-gateway
+    runtime: docker
+    plan: free
+    dockerfilePath: ./services/gateway/Dockerfile
+    dockerContext: ./services/gateway
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: PAYLOAD_ENC_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: POLICY_ENGINE_URL
+        sync: false
+      - key: CONTROL_API_USER
+        sync: false
+      - key: CONTROL_API_PASSWORD
+        sync: false
+      - key: CONTROL_API_PASS_HASH
+        sync: false
+      - key: CONTROL_API_ROLE
+        value: operator
+      - key: LLM_PROVIDER
+        value: deterministic
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false

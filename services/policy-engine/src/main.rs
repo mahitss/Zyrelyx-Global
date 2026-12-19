@@ -18,7 +18,9 @@ fn main() {
         return;
     }
 
-    let raw = env::var("POLICY_ENGINE_PORT").unwrap_or_else(|_| "8090".to_string());
+    let raw = env::var("POLICY_ENGINE_PORT")
+        .or_else(|_| env::var("PORT"))
+        .unwrap_or_else(|_| "8090".to_string());
     let port: u16 = match raw.parse() {
         Ok(port) if port != 0 => port,
         _ => {

@@ -61,7 +61,7 @@ func Load() (Config, error) {
 		problems = append(problems, errors.New("APP_ENV is required"))
 	}
 
-	port, err := parsePort(os.Getenv("GATEWAY_PORT"), defaultPort)
+	port, err := parsePort(listenPort(os.Getenv("GATEWAY_PORT"), os.Getenv("PORT")), defaultPort)
 	if err != nil {
 		problems = append(problems, err)
 	}
@@ -188,6 +188,13 @@ func parseBool(raw string) (bool, error) {
 	default:
 		return false, errors.New("DOWNSTREAM_ALLOW_PRIVATE is invalid")
 	}
+}
+
+func listenPort(primary, renderPort string) string {
+	if strings.TrimSpace(primary) != "" {
+		return primary
+	}
+	return renderPort
 }
 
 func parsePort(raw, fallback string) (string, error) {

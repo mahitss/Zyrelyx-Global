@@ -19,6 +19,9 @@ type Config struct {
 func Load() (Config, error) {
 	raw := strings.TrimSpace(os.Getenv("CONSUMER_PORT"))
 	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("PORT"))
+	}
+	if raw == "" {
 		raw = defaultPort
 	}
 	n, err := strconv.Atoi(raw)
