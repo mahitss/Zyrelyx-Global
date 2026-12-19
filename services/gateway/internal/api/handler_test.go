@@ -107,6 +107,14 @@ func (f *fakeAPI) ListAuditLogs(context.Context, int) ([]store.AuditEntry, error
 	return []store.AuditEntry{}, nil
 }
 
+func (f *fakeAPI) VerifyAuditChain(context.Context) (store.ChainReport, error) {
+	return store.ChainReport{Valid: true}, nil
+}
+
+func (f *fakeAPI) ListDLQClusters(context.Context, string) ([]store.EventCluster, error) {
+	return []store.EventCluster{}, nil
+}
+
 func (f *fakeAPI) AppendAuditLog(_ context.Context, in store.NewAudit) (int64, error) {
 	f.audits = append(f.audits, in)
 	return 1, nil

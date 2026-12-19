@@ -3,12 +3,13 @@
 import { useState } from "react";
 
 import { ApiError, formatJson, healEvent } from "@/src/lib/api";
-import type { EventRecord, RouteRecord } from "@/src/lib/types";
+import type { EventCluster, EventRecord, RouteRecord } from "@/src/lib/types";
 
 const STATUSES = ["", "received", "delivered", "dlq", "healing", "replaying", "failed"];
 
 export function EventsPanel({
   events,
+  clusters,
   routes,
   status,
   routeId,
@@ -19,6 +20,7 @@ export function EventsPanel({
   onChanged,
 }: {
   events: EventRecord[];
+  clusters: EventCluster[];
   routes: RouteRecord[];
   status: string;
   routeId: string;
@@ -71,6 +73,20 @@ export function EventsPanel({
             </select>
           </label>
         </div>
+      </div>
+      <div className="cluster-strip" aria-label="DLQ error clusters">
+        {clusters.length === 0 ? <p className="muted">No DLQ clusters.</p> : null}
+        {clusters.map((cluster) => (
+          <div key={cluster.cluster_key} className="cluster-card">
+            <strong>{cluster.cluster_key}</strong>
+            <p className="muted">
+              {cluster.count} events · {cluster.error_reason}
+            </p>
+            <button type="button" disabled={!canMutate || healingId === cluster.event_id} onClick={() => void onHeal(cluster.event_id)}>
+              {healingId === cluster.event_id ? "Healing" : "Heal Cluster"}
+            </button>
+          </div>
+        ))}
       </div>
       {loading ? <p className="muted">Loading events</p> : null}
       {error ? <p className="form-error">{error}</p> : null}

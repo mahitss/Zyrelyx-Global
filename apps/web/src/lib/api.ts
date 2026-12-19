@@ -2,6 +2,8 @@ import type {
   Actor,
   Approval,
   AuditEntry,
+  AuditVerify,
+  EventCluster,
   EventRecord,
   HealingRun,
   RouteRecord,
@@ -109,6 +111,15 @@ export function listEvents(filter: { routeId?: string; status?: string }): Promi
   if (filter.status) query.set("status", filter.status);
   const suffix = query.size > 0 ? `?${query.toString()}` : "";
   return request<{ events: EventRecord[] }>(`/api/events${suffix}`);
+}
+
+export function listClusters(routeId?: string): Promise<{ clusters: EventCluster[] }> {
+  const suffix = routeId ? `?route_id=${encodeURIComponent(routeId)}` : "";
+  return request<{ clusters: EventCluster[] }>(`/api/events/clusters${suffix}`);
+}
+
+export function verifyAudit(): Promise<AuditVerify> {
+  return request<AuditVerify>("/api/audit-logs/verify");
 }
 
 export function healEvent(eventId: string): Promise<unknown> {

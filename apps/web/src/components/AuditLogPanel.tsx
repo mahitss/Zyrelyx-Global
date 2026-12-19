@@ -1,14 +1,16 @@
 "use client";
 
 import { formatJson } from "@/src/lib/api";
-import type { AuditEntry } from "@/src/lib/types";
+import type { AuditEntry, AuditVerify } from "@/src/lib/types";
 
 export function AuditLogPanel({
   entries,
+  verification,
   loading,
   error,
 }: {
   entries: AuditEntry[];
+  verification: AuditVerify | null;
   loading: boolean;
   error: string;
 }) {
@@ -17,6 +19,13 @@ export function AuditLogPanel({
       <div className="panel-head">
         <h2 id="audit-title">Audit log</h2>
         <p>Append-only hash chain. Read only.</p>
+        {verification ? (
+          <p className={verification.valid ? "chain-ok" : "chain-bad"} role="status">
+            {verification.valid
+              ? `Chain Verified · ${verification.checked_count} entries`
+              : `Tamper Detected${verification.broken_at_id ? ` · id ${verification.broken_at_id}` : ""}`}
+          </p>
+        ) : null}
       </div>
       {loading ? <p className="muted">Loading audit log</p> : null}
       {error ? <p className="form-error">{error}</p> : null}

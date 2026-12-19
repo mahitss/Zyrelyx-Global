@@ -20,6 +20,8 @@ func setEnv(t *testing.T, values map[string]string) {
 		"CONTROL_API_PASSWORD",
 		"CONTROL_API_PASS_HASH",
 		"CONTROL_API_ROLE",
+		"REAPER_INTERVAL_SECONDS",
+		"REAPER_STALE_SECONDS",
 	}
 	for _, key := range keys {
 		t.Setenv(key, "")

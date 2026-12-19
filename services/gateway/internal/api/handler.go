@@ -36,6 +36,8 @@ type Repository interface {
 	ListRoutes(ctx context.Context, limit int) ([]store.PublicRoute, error)
 	ListEvents(ctx context.Context, filter store.EventFilter) ([]store.Event, error)
 	ListAuditLogs(ctx context.Context, limit int) ([]store.AuditEntry, error)
+	VerifyAuditChain(ctx context.Context) (store.ChainReport, error)
+	ListDLQClusters(ctx context.Context, routeID string) ([]store.EventCluster, error)
 	AppendAuditLog(ctx context.Context, in store.NewAudit) (int64, error)
 	ListHealingRuns(ctx context.Context, routeID string, limit int) ([]store.HealingRun, error)
 	GetHealingRun(ctx context.Context, id string) (store.HealingRun, error)
@@ -80,8 +82,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.listRoutes(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/events":
 		h.listEvents(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/events/clusters":
+		h.listClusters(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/audit-logs":
 		h.listAudit(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/audit-logs/verify":
+		h.verifyAudit(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/healing-runs":
 		h.listHealing(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/approvals":
@@ -245,6 +251,39 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+func (h *Handler) listClusters(w http.ResponseWriter, r *http.Request) {
+	if h.Store == nil {
+		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "database_unconfigured"})
+		return
+	}
+	routeID := strings.TrimSpace(r.URL.Query().Get("route_id"))
+	if routeID != "" && !uuidPattern.MatchString(routeID) {
+		httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_route_id"})
+		return
+	}
+	clusters, err := h.Store.ListDLQClusters(r.Context(), routeID)
+	if err != nil {
+		log.Printf("list clusters: %v", err)
+		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"})
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"clusters": clusters})
+}
+
+func (h *Handler) verifyAudit(w http.ResponseWriter, r *http.Request) {
+	if h.Store == nil {
+		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "database_unconfigured"})
+		return
+	}
+	report, err := h.Store.VerifyAuditChain(r.Context())
+	if err != nil {
+		log.Printf("verify audit: %v", err)
+		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"})
+		return
+	}
+	httpx.JSON(w, http.StatusOK, report)
 }
 
 func (h *Handler) listAudit(w http.ResponseWriter, r *http.Request) {

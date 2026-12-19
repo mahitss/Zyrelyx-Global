@@ -24,7 +24,7 @@ func Allowed(method, path, role string) bool {
 
 func viewerPath(path string) bool {
 	switch path {
-	case "/api/routes", "/api/events", "/api/healing-runs", "/api/approvals", "/api/audit-logs", "/api/auth/me":
+	case "/api/routes", "/api/events", "/api/events/clusters", "/api/healing-runs", "/api/approvals", "/api/audit-logs", "/api/audit-logs/verify", "/api/auth/me":
 		return true
 	}
 	return strings.HasPrefix(path, "/api/healing-runs/")

@@ -13,6 +13,7 @@ import (
 
 	"suturehook/gateway/internal/config"
 	gatewayhttp "suturehook/gateway/internal/http"
+	"suturehook/gateway/internal/reaper"
 	"suturehook/gateway/internal/security"
 	"suturehook/gateway/internal/store"
 )
@@ -59,6 +60,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if db != nil {
+		go (&reaper.Worker{Store: db, Interval: cfg.ReaperInterval, Stale: cfg.ReaperStale}).Run(ctx)
+	}
 
 	errCh := make(chan error, 1)
 	go func() {

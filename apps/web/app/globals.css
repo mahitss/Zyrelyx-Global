@@ -418,6 +418,19 @@ td {
 .stream[data-state="reconnecting"],
 .stream[data-state="connecting"] { color: var(--amber); }
 .stream[data-state="error"] { color: var(--crimson); }
+.chain-ok { color: var(--emerald); }
+.chain-bad { color: var(--crimson); }
+.cluster-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.cluster-card {
+  border: 1px solid var(--border);
+  padding: 10px;
+  min-width: 180px;
+}
 
 @media (max-width: 720px) {
   .console-grid,

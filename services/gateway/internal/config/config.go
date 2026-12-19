@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"suturehook/gateway/internal/security"
 )
@@ -40,6 +41,8 @@ type Config struct {
 	ControlPassword        string
 	ControlPassHash        string
 	ControlRole            string
+	ReaperInterval         time.Duration
+	ReaperStale            time.Duration
 	RateLimitRPS           float64
 	RateLimitBurst         float64
 }
@@ -129,6 +132,15 @@ func Load() (Config, error) {
 		problems = append(problems, errors.New("CONTROL_API_USER and CONTROL_API_PASSWORD or CONTROL_API_PASS_HASH are required"))
 	}
 
+	reaperInterval, err := parsePositiveSeconds(os.Getenv("REAPER_INTERVAL_SECONDS"), 30)
+	if err != nil {
+		problems = append(problems, errors.New("REAPER_INTERVAL_SECONDS is invalid"))
+	}
+	reaperStale, err := parsePositiveSeconds(os.Getenv("REAPER_STALE_SECONDS"), 120)
+	if err != nil {
+		problems = append(problems, errors.New("REAPER_STALE_SECONDS is invalid"))
+	}
+
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
 	}
@@ -150,6 +162,8 @@ func Load() (Config, error) {
 		ControlPassword:        controlPassword,
 		ControlPassHash:        controlHash,
 		ControlRole:            controlRole,
+		ReaperInterval:         reaperInterval,
+		ReaperStale:            reaperStale,
 		RateLimitRPS:           defaultRateLimitRPS,
 		RateLimitBurst:         defaultBurst,
 	}, nil
@@ -188,6 +202,18 @@ func parseBool(raw string) (bool, error) {
 	default:
 		return false, errors.New("DOWNSTREAM_ALLOW_PRIVATE is invalid")
 	}
+}
+
+func parsePositiveSeconds(raw string, fallback int) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Duration(fallback) * time.Second, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return 0, errors.New("invalid seconds")
+	}
+	return time.Duration(n) * time.Second, nil
 }
 
 func listenPort(primary, renderPort string) string {

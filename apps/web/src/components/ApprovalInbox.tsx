@@ -3,13 +3,14 @@
 import { useState } from "react";
 
 import { ApiError, decideApproval, formatJson, replayTransform } from "@/src/lib/api";
-import type { Approval, HealingRun, RouteRecord } from "@/src/lib/types";
+import type { Approval, EventRecord, HealingRun, RouteRecord } from "@/src/lib/types";
 
 export function ApprovalInbox({
   pending,
   staged,
   routes,
   runs,
+  events,
   canMutate,
   loading,
   error,
@@ -19,6 +20,7 @@ export function ApprovalInbox({
   staged: Array<{ approval: Approval; run: HealingRun }>;
   routes: RouteRecord[];
   runs: Record<string, HealingRun>;
+  events: EventRecord[];
   canMutate: boolean;
   loading: boolean;
   error: string;
@@ -73,6 +75,8 @@ export function ApprovalInbox({
           const route = routes.find((item) => item.id === approval.route_id);
           const transform = run?.proposed_transform;
           const score = transform?.blast_radius_score ?? 0;
+          const source = events.find((event) => event.id === run?.trigger_event_id);
+          const transformed = transformedPayload(transform?.verification_report);
           return (
             <li key={approval.id} className="approval-card">
               <p className="muted">
@@ -84,13 +88,17 @@ export function ApprovalInbox({
               <p>Blast radius {score}</p>
               <div className="diff">
                 <div>
-                  <h3>Expected schema</h3>
-                  <pre>{formatJson(route?.expected_schema ?? {})}</pre>
+                  <h3>Redacted payload</h3>
+                  <pre>{formatJson(source?.redacted_payload ?? {})}</pre>
                 </div>
                 <div>
-                  <h3>Proposed rules</h3>
-                  <pre>{formatJson(transform?.rules ?? [])}</pre>
+                  <h3>Transformed payload</h3>
+                  <pre>{formatJson(transformed)}</pre>
                 </div>
+              </div>
+              <div>
+                <h3>Declarative rules</h3>
+                <pre>{formatJson(transform?.rules ?? [])}</pre>
               </div>
               <div className="row-actions">
                 <button type="button" disabled={!canMutate || busy === approval.id} onClick={() => void decide(approval.id, "approved")}>
@@ -130,4 +138,11 @@ export function ApprovalInbox({
       </ul>
     </section>
   );
+}
+
+function transformedPayload(report: unknown): unknown {
+  if (report && typeof report === "object" && "transformed_payload" in report) {
+    return (report as { transformed_payload?: unknown }).transformed_payload ?? null;
+  }
+  return null;
 }

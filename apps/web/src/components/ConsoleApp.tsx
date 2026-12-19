@@ -8,16 +8,20 @@ import {
   getHealingRun,
   listApprovals,
   listAuditLogs,
+  listClusters,
   listEvents,
   listHealingRuns,
   listRoutes,
   logout,
   me,
+  verifyAudit,
 } from "@/src/lib/api";
 import type {
   Actor,
   Approval,
   AuditEntry,
+  AuditVerify,
+  EventCluster,
   EventRecord,
   HealingRun,
   LiveEvent,
@@ -40,6 +44,8 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
   const [booting, setBooting] = useState(true);
   const [routes, setRoutes] = useState<RouteRecord[]>([]);
   const [events, setEvents] = useState<EventRecord[]>([]);
+  const [clusters, setClusters] = useState<EventCluster[]>([]);
+  const [verification, setVerification] = useState<AuditVerify | null>(null);
   const [runs, setRuns] = useState<HealingRun[]>([]);
   const [selectedRun, setSelectedRun] = useState<HealingRun | null>(null);
   const [pending, setPending] = useState<Approval[]>([]);
@@ -64,13 +70,15 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
     }
     refreshInFlight.current = true;
     try {
-      const [routeBody, eventBody, runBody, pendingBody, approvedBody, auditBody] = await Promise.all([
+      const [routeBody, eventBody, runBody, pendingBody, approvedBody, auditBody, clusterBody, verifyBody] = await Promise.all([
         listRoutes(),
         listEvents({ status: statusFilter, routeId: routeFilter }),
         listHealingRuns(),
         listApprovals("pending"),
         listApprovals("approved"),
         listAuditLogs(),
+        listClusters(routeFilter),
+        verifyAudit(),
       ]);
       setRoutes(routeBody.routes ?? []);
       setEvents(eventBody.events ?? []);
@@ -78,6 +86,8 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
       setPending(pendingBody.approvals ?? []);
       setApproved(approvedBody.approvals ?? []);
       setAudit(auditBody.audit_logs ?? []);
+      setClusters(clusterBody.clusters ?? []);
+      setVerification(verifyBody);
 
       const ids = new Set<string>();
       for (const approval of [...(pendingBody.approvals ?? []), ...(approvedBody.approvals ?? [])]) {
@@ -208,6 +218,7 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
         />
         <EventsPanel
           events={events}
+          clusters={clusters}
           routes={routes}
           status={statusFilter}
           routeId={routeFilter}
@@ -233,12 +244,13 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
         staged={staged}
         routes={routes}
         runs={runDetails}
+        events={events}
         canMutate={mutable}
         loading={loading}
         error=""
         onChanged={() => void refresh()}
       />
-      <AuditLogPanel entries={audit} loading={loading} error="" />
+      <AuditLogPanel entries={audit} verification={verification} loading={loading} error="" />
     </main>
   );
 }

@@ -39,7 +39,7 @@ export type TransformVersion = {
   rules: unknown;
   status: string;
   created_by: string;
-  verification_report?: unknown;
+  verification_report?: { transformed_payload?: unknown } | unknown;
   blast_radius_score: number;
   created_at: string;
 };
@@ -79,6 +79,21 @@ export type Approval = {
   decision_note?: string;
   created_at: string;
   decided_at?: string;
+};
+
+export type AuditVerify = {
+  valid: boolean;
+  checked_count: number;
+  head_hash: string;
+  broken_at_id: number | null;
+};
+
+export type EventCluster = {
+  cluster_key: string;
+  count: number;
+  event_id: string;
+  created_at: string;
+  error_reason: string;
 };
 
 export type AuditEntry = {
