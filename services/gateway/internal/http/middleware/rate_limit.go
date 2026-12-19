@@ -47,6 +47,10 @@ func NewRateLimiter(rps, burst float64) *RateLimiter {
 // Middleware returns 429 once the caller has spent its tokens.
 func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if probeRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !l.allow(clientIP(r)) {
 			w.Header().Set("Retry-After", "1")
 			httpx.JSON(w, http.StatusTooManyRequests, map[string]string{
@@ -103,6 +107,13 @@ func (l *RateLimiter) evict(now time.Time) {
 			break
 		}
 	}
+}
+
+func probeRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return r.URL.Path == "/healthz" || r.URL.Path == "/readyz"
 }
 
 func clientIP(r *http.Request) string {

@@ -544,3 +544,55 @@ Rate-limit check:
 
 - The single `429` on `/healthz` during the operator workflow was observed and not patched in this verification pass.
 - Hosted deployment is still unverified.
+
+## M004.5 — Health probes exempt from the rate limiter
+
+- Date: 2026-12-19
+- Branch: `fix/m004-5-health-ratelimit`
+- Starting SHA: `5cff283b838ee396a4f96a9ce71e08890bc16863` on `docs/m004-4-local-verification`
+
+### Scope
+
+Stop `/healthz` and `/readyz` from returning `429` when the per-IP bucket is exhausted. This closes the `/healthz` `429` observed in M004.4.
+
+### Decisions
+
+- `GET` and `HEAD` for `/healthz` and `/readyz` skip the token bucket and do not consume tokens.
+- `/ingress/*`, `/api/*`, and `/ws/*` stay rate limited.
+
+### Verification
+
+`golang:1.27` `go vet ./... && go test -race ./... && go build ./...` exited 0:
+
+```text
+?   	suturehook/gateway/cmd/suturehook	[no test files]
+ok  	suturehook/gateway/internal/api	1.216s
+ok  	suturehook/gateway/internal/auth	1.215s
+ok  	suturehook/gateway/internal/config	1.160s
+ok  	suturehook/gateway/internal/e2e	1.273s
+ok  	suturehook/gateway/internal/healer	1.277s
+ok  	suturehook/gateway/internal/health	1.215s
+ok  	suturehook/gateway/internal/http	1.042s
+ok  	suturehook/gateway/internal/http/middleware	1.054s
+?   	suturehook/gateway/internal/httpx	[no test files]
+ok  	suturehook/gateway/internal/ingress	1.341s
+ok  	suturehook/gateway/internal/replay	1.212s
+ok  	suturehook/gateway/internal/security	3.164s
+ok  	suturehook/gateway/internal/simulator	1.160s
+ok  	suturehook/gateway/internal/store	1.170s
+ok  	suturehook/gateway/internal/ws	1.137s
+```
+
+```text
+=== RUN   TestRateLimitAllowsWithinBurstThenBlocks
+--- PASS: TestRateLimitAllowsWithinBurstThenBlocks (0.00s)
+=== RUN   TestHealthProbesBypassExhaustedRateLimit
+--- PASS: TestHealthProbesBypassExhaustedRateLimit (0.00s)
+PASS
+ok  	suturehook/gateway/internal/http/middleware	4.390s
+```
+
+### Follow-ups
+
+- The exemption was unit-tested. It was not rechecked against a live Compose console session.
+- Hosted deployment is still unverified.

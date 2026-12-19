@@ -44,8 +44,45 @@ func TestRateLimitAllowsWithinBurstThenBlocks(t *testing.T) {
 	}
 }
 
+func TestHealthProbesBypassExhaustedRateLimit(t *testing.T) {
+	limiter := NewRateLimiter(1, 1)
+	handler := limiter.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, requestFrom("203.0.113.20:4000"))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d", first.Code)
+	}
+
+	blocked := httptest.NewRecorder()
+	handler.ServeHTTP(blocked, requestFrom("203.0.113.20:4000"))
+	if blocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("blocked status = %d", blocked.Code)
+	}
+
+	for _, path := range []string{"/healthz", "/readyz"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			req := httptest.NewRequest(method, path, nil)
+			req.RemoteAddr = "203.0.113.20:4000"
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("%s %s status = %d", method, path, rr.Code)
+			}
+		}
+	}
+
+	stillBlocked := httptest.NewRecorder()
+	handler.ServeHTTP(stillBlocked, requestFrom("203.0.113.20:4000"))
+	if stillBlocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("probe requests consumed the rate-limit bucket: %d", stillBlocked.Code)
+	}
+}
+
 func requestFrom(remote string) *http.Request {
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/routes", nil)
 	req.RemoteAddr = remote
 	return req
 }
