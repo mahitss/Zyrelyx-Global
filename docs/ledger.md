@@ -489,3 +489,58 @@ No TypeScript files changed, so `apps/web` lint was not re-run.
 
 - Hosted Vercel, Render, and Supabase deployment is still not executed.
 - A staged-transform replay button was not visible during the viewer browser check.
+
+## M004.4 — Local Compose verification, viewer replay gate, and rate-limit check
+
+- Date: 2026-12-19
+- Branch: `docs/m004-4-local-verification`
+- Starting SHA: `683182ea527ea57cda0c251047f9f70393a8b25f` on `main`
+
+### Scope
+
+Compose stack health, operator staging through the console, viewer `Canary Replay & Drain` disabled state, and a rate-limit check during console load.
+
+### Decisions
+
+- Host port `8080` was occupied, so the gateway was published on `18082`. The unrelated process on `8080` was left running.
+- The console ran on `13000` because `3000` was occupied. The verification override set `ALLOWED_ORIGINS=http://localhost:13000`.
+- No application code was changed.
+
+### Verification
+
+`docker compose -f docker-compose.yml -f <temp override> up -d --wait --build` exited 0. All four services became healthy. Gateway host port: `18082`.
+
+```text
+gateway /healthz
+{"status":"ok"}
+HTTP 200
+gateway /readyz
+{"status":"ready","db":"ok"}
+HTTP 200
+unauth /api/routes
+{"error":"unauthenticated"}
+HTTP 401
+```
+
+Operator console on `http://localhost:13000`:
+
+- Login succeeded. Header read `operator · operator`. Stream was live.
+- Created route `orders-compose` with downstream `http://demo-consumer:8081/webhooks/orders`.
+- `Drift: Rename + Type` returned ingress status `202` and `quarantined`.
+- `Heal Event` produced `pending_approval` with blast radius 48.
+- `Approve` rendered `Canary Replay & Drain` enabled for the operator.
+
+The gateway was then recreated with `CONTROL_API_USER=viewer` and `CONTROL_API_ROLE=viewer`. Viewer login showed `viewer · viewer`. `Canary Replay & Drain` was rendered and `disabled`. A manual refresh kept the viewer session and the disabled replay button.
+
+Rate-limit check:
+
+- Viewer login and initial load recorded no `429` responses.
+- Manual refresh showed no `429` or `rate_limited` text.
+- During the earlier operator workflow, the browser fetch log recorded one `429` on `GET /healthz`. The header still read `Gateway healthy` afterward.
+
+`docker compose down -v` removed the containers, network, and volume.
+
+### Follow-ups
+
+- The single `429` on `/healthz` during the operator workflow was observed and not patched in this verification pass.
+- Hosted deployment is still unverified.
