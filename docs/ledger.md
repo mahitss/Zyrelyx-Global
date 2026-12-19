@@ -422,3 +422,70 @@ GitHub Actions on `main` at `d31a8c6` succeeded in run `50511737405`.
 - Hosted Vercel, Render, and Supabase deployment was not executed.
 - `README.md` still describes the M001.1 shell.
 - Verdict: Release Candidate.
+
+## M004.2 — README overhaul, viewer-role check, and release polish
+
+- Date: 2026-12-19
+- Branch: `feat/m004-2-readme-polish`
+- Starting SHA: `35de81576305909a768c0d4f3ac5b0e05c4e6dc6` on `feat/m004-1-release-readiness` (`main` was at the same commit)
+
+### Scope
+
+Replace the M001.1 README with the current system description, confirm env documentation, and check that a viewer session cannot press mutating console buttons.
+
+### Decisions
+
+- Documentation only. No application code changed.
+- `.env.example` already listed every `render.yaml` key and `NEXT_PUBLIC_GATEWAY_URL`, so it was left unchanged.
+- No live deployment URL was added.
+
+### Verification
+
+Env audit:
+
+```text
+render.yaml keys:
+APP_ENV
+DATABASE_URL
+JWT_SECRET
+PAYLOAD_ENC_KEY
+ALLOWED_ORIGINS
+POLICY_ENGINE_URL
+CONTROL_API_USER
+CONTROL_API_PASSWORD
+CONTROL_API_PASS_HASH
+CONTROL_API_ROLE
+LLM_PROVIDER
+OPENROUTER_API_KEY
+GEMINI_API_KEY
+LLM_MODEL
+missing from .env.example:
+none
+apps/web env refs:
+NEXT_PUBLIC_GATEWAY_URL
+NEXT_PUBLIC_GATEWAY_URL documented
+```
+
+Browser check with `CONTROL_API_ROLE=viewer` on `http://localhost:13000`, after an operator seed created route `orders-viewer`, a quarantined drift event, and a pending approval. The header read `viewer · viewer`. Button state:
+
+```text
+Valid Order disabled
+Drift: Rename + Type disabled
+Drift: Missing Required disabled
+Create route disabled
+Rollback disabled
+Heal Event disabled
+Approve disabled
+Reject disabled
+Log out enabled
+pending_approval enabled
+```
+
+`Canary Replay & Drain` was not rendered because the seeded transform was still `pending_approval`, not `staged`. The approval panel disables that button when `canMutate` is false.
+
+No TypeScript files changed, so `apps/web` lint was not re-run.
+
+### Follow-ups
+
+- Hosted Vercel, Render, and Supabase deployment is still not executed.
+- A staged-transform replay button was not visible during the viewer browser check.

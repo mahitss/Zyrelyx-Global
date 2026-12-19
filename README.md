@@ -1,88 +1,131 @@
 # SutureHook
 
-Autonomous self-healing webhook and API contract firewall. This repository is the M001.1 foundation: service boundaries, a fail-closed security baseline, the Postgres schema, and a console shell.
-
-AI healing is not implemented. The policy engine scores and validates rule structure. It does not transform payloads.
+SutureHook is an in-path webhook firewall. It verifies the producer signature, stores a redacted event, and forwards the payload. When the downstream contract breaks, the event is quarantined. A healing run diffs the redacted payload, proposes declarative rules, and asks the Rust sandbox to verify them. A blast-radius gate decides whether the fix can stage or must wait in the approval inbox. An approved transform is canary-replayed, then applied to later ingress. An operator can roll the route back. Every control action is appended to a hash-chained audit log.
 
 ## Architecture
 
+Deterministic code owns the request path. The model, when configured, may only propose rules. Those rules still have to pass the Rust sandbox.
+
 ```
-Browser (apps/web)
-  |  GET {NEXT_PUBLIC_GATEWAY_URL}/healthz
+Producer
+  |  POST /ingress/{slug}   HMAC-SHA256
   v
-Go gateway (services/gateway)
-  |  config, CORS, headers, rate limit, health
-  |  does not call the policy engine yet
-  v
-PostgreSQL (db/migrations)
-  routes, transform_versions, webhook_events,
-  healing_runs, approvals, append-only audit_logs
+Go gateway
+  |  redact PII and secrets
+  |  store encrypted original + redacted event
+  |  forward, or quarantine to the DLQ
+  |
+  +--> Go demo consumer
+  |
+  +--> healing run
+         1. contract diff          deterministic
+         2. rule synthesis         deterministic, or LLM with deterministic fallback
+         3. verification           Rust sandbox, blast-radius score
+         4. approval inbox         operator or admin
+         5. canary replay          promote only after a 2xx
+         6. hot-patch              later ingress uses the active transform
+         7. rollback               restore the previous version, or clear it
 
-Rust policy-engine (services/policy-engine)
-  pure scoring and rule checks, health listener
-
-Go demo-consumer (services/demo-consumer)
-  strict order contract and in-memory idempotency
+Browser console ---- JWT cookie ---- Go control API and /ws/events
+Postgres / Supabase ---- routes, events, healing runs, approvals, audit chain
 ```
-
-The gateway is the only public control-plane entry in this milestone. The policy engine stays free of database and model calls. A later agent may propose `transform_versions` rows; it does not sit on the request path that accepts or rejects a webhook.
-
-## Services
 
 | Path | Role |
 | --- | --- |
-| `services/gateway` | Go HTTP gateway. `/healthz`, `/readyz`, strict CORS, per-IP rate limit. |
-| `services/policy-engine` | Rust library for blast-radius scoring (`0..=100`) and rule-path checks. `--self-check` or a health listener. |
-| `services/demo-consumer` | Downstream `POST /webhooks/orders`. `200` when the contract holds, `422` with field errors otherwise. |
-| `apps/web` | Next.js console. Live gateway health only. No metrics and no topology canvas yet. |
-| `db/migrations` | Postgres 16 / Supabase schema, RLS, hash-chained audit log. |
+| `services/gateway` | Ingress proxy, control API, healer, replay, WebSocket hub |
+| `services/policy-engine` | Rust rule evaluator and blast-radius score. No database and no model client |
+| `services/demo-consumer` | Downstream order contract. `200` when valid, `422` otherwise |
+| `apps/web` | Operator console: login, topology, simulator, approvals, audit log |
+| `db/migrations` | Postgres schema, forced RLS, append-only audit hash chain |
+| `render.yaml` | Render Blueprint for the three backend services |
 
-## Local setup
+## Quickstart
 
-Requirements: Go 1.27, Rust 1.99, Node.js 24, and Docker if you want Postgres and the composed stack.
-
-```bash
-cp .env.example .env
-```
-
-Next.js does not read the root `.env`. Put the public gateway URL in `apps/web/.env.local`:
-
-```bash
-NEXT_PUBLIC_GATEWAY_URL=http://localhost:8080
-```
-
-Run the processes separately:
-
-```bash
-cd services/gateway && go run ./cmd/suturehook
-cd services/policy-engine && cargo run -- --self-check
-cd services/policy-engine && POLICY_ENGINE_PORT=8090 cargo run
-cd services/demo-consumer && go run ./cmd/demo-consumer
-cd apps/web && npm install && npm run dev
-```
-
-On Windows PowerShell, set `APP_ENV=dev` before starting the gateway. Any other value, including an unset value, refuses to boot until `DATABASE_URL`, `JWT_SECRET`, `PAYLOAD_ENC_KEY`, and `ALLOWED_ORIGINS` are real.
-
-`services/policy-engine/.cargo/config.toml` applies only to the Windows gnu target and points the linker at Rustup's self-contained CRT. Linux CI does not use that target.
-
-Docker Compose builds Postgres 16, the gateway, the policy engine, and the demo consumer. The database password `local-dev-only` is for this compose file only. Migrations in `db/migrations` run on the first database initialization.
+Docker Compose builds Postgres 16, the gateway, the policy engine, and the demo consumer. The Compose password `local-dev-only` is for this file only.
 
 ```bash
 docker compose up --build
 ```
 
-## Security baseline
+If host port `8080` is already taken, publish the gateway on another port and point the console at that URL. One way is a local override that is not committed:
 
-- Non-dev gateway startup fails if required secrets are missing, short, or still placeholders.
-- CORS reflects only parsed allowlist origins. `*` is rejected in configuration and ignored by middleware. Credentials are not sent with a wildcard.
-- Gateway responses set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
-- Panics become `{"error":"internal_error"}`. Secret values are omitted from `Config.String`.
-- The rate limiter keys on `RemoteAddr` and does not trust `X-Forwarded-For`.
-- The web app sets CSP, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy`.
-- Every application table has RLS enabled and forced, with no policies for `anon` or `authenticated`. `service_role` is created with `BYPASSRLS` when this migration has to create it.
-- `audit_logs` rejects `UPDATE`, `DELETE`, and `TRUNCATE`. Inserts fill `prev_hash` and `entry_hash`.
+```yaml
+services:
+  gateway:
+    ports: !override
+      - "18082:8080"
+```
 
-`/readyz` on the gateway means configuration was accepted. It does not probe Postgres.
+```bash
+docker compose -f docker-compose.yml -f compose.override.yml up --build
+```
+
+The console does not read the root `.env`. Create `apps/web/.env.local`:
+
+```bash
+NEXT_PUBLIC_GATEWAY_URL=http://localhost:8080
+```
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` and sign in with the local Compose account `operator` / `local-dev-only`. Create a high-risk route whose downstream is the demo consumer, then use the simulator: Valid Order, Drift: Rename + Type, Heal Event, Approve, Canary Replay & Drain, Rollback.
+
+To run processes without Compose, set `APP_ENV=dev` and the variables in `.env.example`. Any other `APP_ENV`, including an unset value, refuses to boot until the required secrets are real.
+
+## API surface
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| `GET` | `/healthz` | none |
+| `GET` | `/readyz` | none |
+| `POST` | `/ingress/{slug}` | route HMAC |
+| `POST` | `/api/auth/login` | none |
+| `POST` | `/api/auth/logout` | none |
+| `GET` | `/api/auth/me` | session |
+| `POST` | `/api/ws/ticket` | session |
+| `GET` | `/ws/events` | ticket or Bearer token |
+| `GET` | `/api/routes` | viewer or higher |
+| `POST` | `/api/routes` | operator or admin |
+| `POST` | `/api/routes/{id}/rollback` | operator or admin |
+| `GET` | `/api/events` | viewer or higher |
+| `POST` | `/api/events/{id}/heal` | operator or admin |
+| `GET` | `/api/healing-runs` | viewer or higher |
+| `GET` | `/api/healing-runs/{id}` | viewer or higher |
+| `GET` | `/api/approvals` | viewer or higher |
+| `POST` | `/api/approvals/{id}/decision` | operator or admin |
+| `POST` | `/api/routes/{id}/transforms/{tid}/replay` | operator or admin |
+| `GET` | `/api/audit-logs` | viewer or higher |
+| `POST` | `/api/simulator/send` | operator or admin |
+
+## Security and limitations
+
+- Non-dev startup fails closed when required secrets are missing, short, or placeholders. `ALLOWED_ORIGINS=*` is rejected.
+- Ingress signatures use HMAC-SHA256 and `hmac.Equal`.
+- Control-plane tokens are HS256. `alg=none`, a bad signature, expiry, and an unknown role are rejected.
+- Read APIs return `redacted_payload`, not `original_payload_enc`.
+- The audit log rejects `UPDATE`, `DELETE`, and `TRUNCATE`.
+- There is one control-plane account. Its role is `CONTROL_API_ROLE`.
+- WebSocket tickets live in process memory and disappear on restart.
+- `LLM_PROVIDER=deterministic` is the default. A model is called only when a provider key is set, and a failed call falls back to deterministic rules.
+- The rate limiter keys on the direct remote address and does not trust `X-Forwarded-For`.
+- The demo consumer keeps idempotency in memory.
+- Render free services sleep when idle.
+
+Hosted URLs are not published yet. Do not treat any hostname in this repository as a live deployment.
+
+## Deploy
+
+Nothing in this repository is deployed yet. When you deploy:
+
+1. Supabase: apply `db/migrations/001_initial_schema.sql` and `db/migrations/002_ingress_status_and_secret.sql`.
+2. Render: apply `render.yaml`. Fill every `sync: false` value in the dashboard. `POLICY_ENGINE_URL` is the policy engine HTTPS URL. `ALLOWED_ORIGINS` is the Vercel origin, with no `*`.
+3. Vercel: root directory `apps/web`, environment variable `NEXT_PUBLIC_GATEWAY_URL` set to the Render gateway HTTPS URL.
+
+Production login cookies use `SameSite=None; Secure` so the Vercel console can call the Render gateway. Local dev keeps `SameSite=Lax`.
 
 ## Verification
 
@@ -93,4 +136,4 @@ cd services/policy-engine && cargo test && cargo build
 cd apps/web && npm run lint && npx tsc --noEmit && npm run build
 ```
 
-GitHub Actions runs the same checks in `.github/workflows/ci.yml`. That workflow is configured here and has not been executed on GitHub until the branch is pushed.
+GitHub Actions runs these checks from `.github/workflows/ci.yml`. The release evidence is in `docs/RELEASE_REPORT.md`. The judge demo script is in `docs/SUBMISSION.md`.
