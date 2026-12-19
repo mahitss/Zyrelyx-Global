@@ -62,7 +62,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("gateway listening on :%s env=%s policy_engine_configured=%t", cfg.Port, cfg.Env, cfg.PolicyEngineURL != "")
+		log.Printf("gateway listening on :%s env=%s auth_configured=%t policy_engine_configured=%t", cfg.Port, cfg.Env, cfg.JWTSecret != "" && cfg.ControlUser != "", cfg.PolicyEngineURL != "")
 		errCh <- server.ListenAndServe()
 	}()
 

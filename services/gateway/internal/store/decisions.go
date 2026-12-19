@@ -156,18 +156,26 @@ func (s *Store) RollbackRouteTransform(ctx context.Context, routeID, actor strin
 		WHERE route_id = $1::uuid AND version = $2 AND status = 'active'`, routeID, *current); err != nil {
 		return err
 	}
-	var previous *int32
-	err = tx.QueryRow(ctx, `
+	rows, err := tx.Query(ctx, `
 		SELECT version FROM transform_versions
-		WHERE route_id = $1::uuid AND version < $2 AND status = 'rolled_back'
-		ORDER BY version DESC LIMIT 1`, routeID, *current).Scan(&previous)
-	if errors.Is(err, pgx.ErrNoRows) {
-		previous = nil
-		err = nil
-	}
+		WHERE route_id = $1::uuid AND version < $2 AND status = 'rolled_back'`, routeID, *current)
 	if err != nil {
 		return err
 	}
+	var rolled []int32
+	for rows.Next() {
+		var version int32
+		if err := rows.Scan(&version); err != nil {
+			rows.Close()
+			return err
+		}
+		rolled = append(rolled, version)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	previous := PreviousRolledBackVersion(*current, rolled)
 	if previous != nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE transform_versions SET status = 'active'

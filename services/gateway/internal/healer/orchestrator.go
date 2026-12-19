@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"suturehook/gateway/internal/store"
+	"suturehook/gateway/internal/ws"
 )
 
 // AutoStageMaxScore is the blast-radius ceiling for low-risk automatic staging.
@@ -42,6 +43,7 @@ type Orchestrator struct {
 	APIKey   string
 	Model    string
 	Engine   Evaluator
+	Events   ws.Publisher
 	Now      func() time.Time
 }
 
@@ -169,6 +171,9 @@ func (o *Orchestrator) finish(ctx context.Context, run store.HealingRun, trace [
 		action = "healing.pending_approval"
 	}
 	o.audit(ctx, action, run.ID, map[string]any{"state": state, "transform_version_id": versionID, "approval_id": approvalID})
+	if o.Events != nil {
+		o.Events.Publish(ws.Event{Type: "healing.updated", At: now, RouteID: run.RouteID, EventID: run.TriggerEventID, Status: state})
+	}
 	return Result{HealingRunID: run.ID, State: state, TransformID: versionID, ApprovalID: approvalID, BlastRadius: score}, nil
 }
 

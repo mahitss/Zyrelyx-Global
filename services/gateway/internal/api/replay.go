@@ -7,10 +7,13 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
+	"suturehook/gateway/internal/auth"
 	"suturehook/gateway/internal/httpx"
 	"suturehook/gateway/internal/replay"
 	"suturehook/gateway/internal/store"
+	"suturehook/gateway/internal/ws"
 )
 
 // Gate applies approval and rollback transactions.
@@ -39,6 +42,11 @@ func (h *Handler) decideApproval(w http.ResponseWriter, r *http.Request, approva
 		httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_approval_id"})
 		return
 	}
+	actor := auth.Subject(r.Context())
+	if actor == "" {
+		httpx.JSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxAPIBody)
 	defer r.Body.Close()
 	var req decisionRequest
@@ -47,7 +55,7 @@ func (h *Handler) decideApproval(w http.ResponseWriter, r *http.Request, approva
 		return
 	}
 	err := h.Gate.DecideApproval(r.Context(), approvalID, store.DecisionInput{
-		Decision: req.Decision, DecidedBy: req.DecidedBy, Note: req.Note,
+		Decision: req.Decision, DecidedBy: actor, Note: req.Note,
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		httpx.JSON(w, http.StatusNotFound, map[string]string{"error": "approval_not_found"})
@@ -62,6 +70,9 @@ func (h *Handler) decideApproval(w http.ResponseWriter, r *http.Request, approva
 		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"})
 		return
 	}
+	if h.Events != nil {
+		h.Events.Publish(ws.Event{Type: "approval.decided", At: time.Now().UTC(), Status: req.Decision, Detail: actor})
+	}
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": req.Decision})
 }
 
@@ -75,9 +86,10 @@ func (h *Handler) rollbackRoute(w http.ResponseWriter, r *http.Request, routeID 
 		httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_route_id"})
 		return
 	}
-	actor := r.Header.Get("X-Actor")
+	actor := auth.Subject(r.Context())
 	if actor == "" {
-		actor = "gateway"
+		httpx.JSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
 	}
 	err := h.Gate.RollbackRouteTransform(r.Context(), routeID, actor)
 	if errors.Is(err, store.ErrNotFound) {
@@ -92,6 +104,9 @@ func (h *Handler) rollbackRoute(w http.ResponseWriter, r *http.Request, routeID 
 		log.Printf("rollback: %v", err)
 		httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"})
 		return
+	}
+	if h.Events != nil {
+		h.Events.Publish(ws.Event{Type: "transform.rolled_back", At: time.Now().UTC(), RouteID: routeID, Status: "rolled_back", Detail: actor})
 	}
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": "rolled_back"})
 }

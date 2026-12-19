@@ -22,6 +22,7 @@ func TestLiveHealApproveReplayHotPatchRollback(t *testing.T) {
 	}
 	secret := "route-signing-secret-e2e"
 	client := &http.Client{Timeout: 20 * time.Second}
+	loginControlPlane(t, client, gatewayURL)
 	schema := map[string]string{
 		"order_id": "string", "customer_email": "string", "amount_cents": "integer", "currency": "string",
 	}

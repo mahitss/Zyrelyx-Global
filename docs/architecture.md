@@ -81,8 +81,30 @@ While a route has an active version, `POST /ingress/{slug}` applies those rules 
 
 `POST /api/routes/{id}/rollback` marks the active version `rolled_back` and points the route at the previous rolled-back version, or clears the pointer when there is none. It audits `transform.rolled_back`.
 
-Decrypted payloads are not logged and are not returned by read APIs. The control API is still unauthenticated.
+Decrypted payloads are not logged and are not returned by read APIs.
+
+## Control-plane auth, live events, and the producer simulator (M003.1)
+
+Every `/api/*` route except `POST /api/auth/login` requires an HS256 JWT. `GET /healthz`, `GET /readyz`, and `POST /ingress/{slug}` stay outside that check. Ingress still requires the route HMAC.
+
+The token is signed and verified with `crypto/hmac` and `hmac.Equal`. The header must be `alg=HS256`. `none`, a bad signature, a missing `sub` or `role`, a future `iat`, and an expired `exp` all return 401. Roles are `viewer`, `operator`, and `admin`.
+
+`POST /api/auth/login` compares the username and password with SHA-256 digests and `subtle.ConstantTimeCompare`. The password may be `CONTROL_API_PASSWORD` or the hex SHA-256 in `CONTROL_API_PASS_HASH`. A successful login sets an `HttpOnly`, `SameSite=Lax` cookie named `suturehook_session` and also returns the JWT in JSON. `GET /api/auth/me` returns the authenticated `sub` and `role`.
+
+- `viewer` may call `GET` on `/api/routes`, `/api/events`, `/api/healing-runs`, `/api/healing-runs/{id}`, `/api/approvals`, `/api/audit-logs`, and `/api/auth/me`, and may `POST /api/ws/ticket`.
+- `operator` and `admin` may also `POST /api/routes`, `/api/events/{id}/heal`, `/api/approvals/{id}/decision`, `/api/routes/{id}/transforms/{tid}/replay`, `/api/routes/{id}/rollback`, and `/api/simulator/send`.
+- A missing or invalid token returns 401. A valid token with the wrong role returns 403.
+
+Approval `decided_by` and rollback audit actors are the JWT `sub`. A client-supplied `decided_by` is ignored.
+
+Outside `APP_ENV=dev`, startup fails unless `CONTROL_API_USER` is set and either `CONTROL_API_PASSWORD` or `CONTROL_API_PASS_HASH` is set. Dev may omit them; login then returns 503.
+
+`GET /ws/events` upgrades only when `Origin` is in `ALLOWED_ORIGINS`. `*` is rejected at config load. The socket authenticates with `Authorization: Bearer` or a single-use ticket from `POST /api/ws/ticket`. Tickets last 30 seconds and are deleted on the first consume, including an expired consume. The hub drops a client whose buffer is full instead of blocking ingress. Broadcasts carry event type, time, route id, event id, status, and a short reason code. They do not carry `original_payload_enc`, signing secrets, or raw payloads. Published types are `ingress.delivered`, `ingress.quarantined`, `healing.updated`, `approval.decided`, `transform.promoted`, `transform.rolled_back`, and `replay.completed`.
+
+`POST /api/simulator/send` accepts `{"route_slug":"...","scenario":"valid"|"drift_rename_and_type"|"drift_missing_required"}`. It decrypts that route's signing secret, HMAC-signs the generated body, and posts it to this gateway's own `POST /ingress/{slug}`. The response is the ingress status and JSON body.
+
+Rollback of an active version reactivates the newest older version whose status is `rolled_back`. If there is no such version, `active_transform_version` is cleared.
 
 ## Still out of scope
 
-Console authentication and the Three.js topology canvas.
+The console does not log in or open the websocket yet. The Three.js topology canvas is still unbuilt.

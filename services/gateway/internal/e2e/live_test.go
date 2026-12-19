@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ func TestLiveIngressAgainstPostgresAndConsumer(t *testing.T) {
 	}
 	secret := "route-signing-secret-e2e"
 	client := &http.Client{Timeout: 15 * time.Second}
+	loginControlPlane(t, client, gatewayURL)
 
 	createBody := map[string]any{
 		"slug":            "orders",
@@ -90,6 +92,9 @@ func mustDo(t *testing.T, client *http.Client, method, url string, body []byte, 
 		req.Header.Set("X-SutureHook-Signature", signature)
 		req.Header.Set("Idempotency-Key", "e2e-"+security.HashSecret(string(body))[:16])
 	}
+	if e2eToken != "" && strings.Contains(url, "/api/") && !strings.Contains(url, "/api/auth/login") {
+		req.Header.Set("Authorization", "Bearer "+e2eToken)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -100,4 +105,33 @@ func mustDo(t *testing.T, client *http.Client, method, url string, body []byte, 
 		t.Fatal(err)
 	}
 	return recorded{StatusCode: resp.StatusCode, Body: string(payload)}
+}
+
+var e2eToken string
+
+func loginControlPlane(t *testing.T, client *http.Client, gatewayURL string) {
+	t.Helper()
+	user := os.Getenv("E2E_CONTROL_USER")
+	pass := os.Getenv("E2E_CONTROL_PASSWORD")
+	if user == "" {
+		user = os.Getenv("CONTROL_API_USER")
+	}
+	if pass == "" {
+		pass = os.Getenv("CONTROL_API_PASSWORD")
+	}
+	if user == "" || pass == "" {
+		t.Fatal("CONTROL_API_USER and CONTROL_API_PASSWORD are required")
+	}
+	raw, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+	resp := mustDo(t, client, http.MethodPost, gatewayURL+"/api/auth/login", raw, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login = %d %s", resp.StatusCode, resp.Body)
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(resp.Body), &body); err != nil || body.Token == "" {
+		t.Fatalf("login token: %v body=%s", err, resp.Body)
+	}
+	e2eToken = body.Token
 }

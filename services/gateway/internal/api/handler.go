@@ -14,7 +14,9 @@ import (
 
 	"suturehook/gateway/internal/httpx"
 	"suturehook/gateway/internal/security"
+	"suturehook/gateway/internal/simulator"
 	"suturehook/gateway/internal/store"
+	"suturehook/gateway/internal/ws"
 )
 
 const maxAPIBody = 64 << 10
@@ -42,17 +44,34 @@ type Repository interface {
 
 // Handler serves /api/*.
 type Handler struct {
-	Store        Repository
-	Box          *security.Box
-	AllowPrivate bool
-	Healer       Healer
-	Gate         Gate
-	Replay       Replayer
+	Store           Repository
+	Box             *security.Box
+	AllowPrivate    bool
+	Healer          Healer
+	Gate            Gate
+	Replay          Replayer
+	Secret          []byte
+	Dev             bool
+	ControlUser     string
+	ControlPassword string
+	ControlPassHash string
+	ControlRole     string
+	Tickets         *ws.Tickets
+	Events          ws.Publisher
+	Simulator       *simulator.Sender
 }
 
 // ServeHTTP dispatches the control-plane routes.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/api/auth/login":
+		h.login(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/auth/me":
+		h.me(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/ws/ticket":
+		h.wsTicket(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/simulator/send":
+		h.simulate(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/routes":
 		h.createRoute(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/routes":

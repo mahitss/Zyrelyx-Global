@@ -192,3 +192,79 @@ No Rust changes, so `cargo test` was not re-run.
 
 - The control API is still unauthenticated.
 - A live LLM provider call is still untested.
+
+## M003.1 — Control-plane auth, live events, and producer simulator
+
+- Date: 2026-12-19
+- Branch: `feat/m003-1-auth-ws-simulator`
+- Starting SHA: `55f65e2fcaea249bfc82fcec674d76eada5cab03` on `feat/m002-2-replay-and-hotpatch` (`main` was at the same commit)
+
+### Scope
+
+HS256 JWT auth and RBAC on `/api/*`, a WebSocket event hub at `GET /ws/events`, a producer simulator that posts signed webhooks through ingress, and a multi-version rollback selection test.
+
+### Decisions
+
+- JWTs are HS256 only. Verification uses `hmac.Equal` and rejects `alg=none`, a bad signature, expiry, and an unknown role.
+- `viewer` is read-only except `POST /api/ws/ticket`. `operator` and `admin` may mutate routes, heal, decide, replay, roll back, and run the simulator.
+- Approval and rollback actors come from the JWT `sub`.
+- WebSocket tickets are random, single-use, and expire after 30 seconds. Origin must match `ALLOWED_ORIGINS`.
+- The simulator signs with the route secret and calls `POST /ingress/{slug}` on the local gateway port.
+- Non-dev startup requires `CONTROL_API_USER` and a password or password hash.
+- Rollback reactivates the newest older `rolled_back` version.
+
+### Verification
+
+`docker run --rm -v "C:\Users\pc\OneDrive\Desktop\Zyrelyx Global\services\gateway:/src" -w /src golang:1.27 sh -c "go vet ./... && go test -race ./... && go build ./..."` exited 0. Exact output:
+
+```text
+go: downloading github.com/jackc/pgx/v5 v5.13.0
+go: downloading github.com/coder/websocket v1.8.13
+go: downloading github.com/jackc/pgpassfile v1.0.0
+go: downloading golang.org/x/text v0.41.0
+go: downloading github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761
+go: downloading github.com/jackc/puddle/v2 v2.2.3
+go: downloading golang.org/x/sync v0.22.0
+?   	suturehook/gateway/cmd/suturehook	[no test files]
+ok  	suturehook/gateway/internal/api	1.138s
+ok  	suturehook/gateway/internal/auth	1.132s
+ok  	suturehook/gateway/internal/config	1.117s
+ok  	suturehook/gateway/internal/e2e	1.149s
+ok  	suturehook/gateway/internal/healer	1.204s
+ok  	suturehook/gateway/internal/health	1.105s
+ok  	suturehook/gateway/internal/http	1.090s
+ok  	suturehook/gateway/internal/http/middleware	1.087s
+?   	suturehook/gateway/internal/httpx	[no test files]
+ok  	suturehook/gateway/internal/ingress	1.394s
+ok  	suturehook/gateway/internal/replay	1.207s
+ok  	suturehook/gateway/internal/security	3.213s
+ok  	suturehook/gateway/internal/simulator	1.296s
+ok  	suturehook/gateway/internal/store	1.159s
+ok  	suturehook/gateway/internal/ws	1.167s
+```
+
+Host `go test` of the covering cases:
+
+```text
+=== RUN   TestJWTValidExpiredTamperedAndNone
+--- PASS: TestJWTValidExpiredTamperedAndNone (0.00s)
+=== RUN   TestRBACViewerGetAllowedPostForbiddenAndAnonymousRejected
+--- PASS: TestRBACViewerGetAllowedPostForbiddenAndAnonymousRejected (0.00s)
+=== RUN   TestOriginRejectedBeforeUpgrade
+--- PASS: TestOriginRejectedBeforeUpgrade (0.00s)
+=== RUN   TestTicketSingleUseAndExpiry
+--- PASS: TestTicketSingleUseAndExpiry (0.00s)
+=== RUN   TestSimulatorValidAndDriftHitIngress
+--- PASS: TestSimulatorValidAndDriftHitIngress (0.03s)
+=== RUN   TestPreviousRolledBackVersionRestoresV1
+--- PASS: TestPreviousRolledBackVersionRestoresV1 (0.00s)
+```
+
+The simulator test posts a valid order and gets ingress 200, then posts `drift_rename_and_type` and `drift_missing_required` and gets 202. The rollback test restores version 1 after version 2 was current.
+
+### Follow-ups
+
+- The console still has no login form and does not open `/ws/events`.
+- A live Postgres replay of two promoted transform versions was not run. The selection function used by rollback is unit-tested.
+- Live e2e tests were not re-run in this milestone. They now log in with `CONTROL_API_USER` and `CONTROL_API_PASSWORD` when `SUTUREHOOK_E2E=1`.
+- WebSocket tickets live in process memory and disappear on restart.

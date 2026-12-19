@@ -20,6 +20,7 @@ import (
 	"suturehook/gateway/internal/httpx"
 	"suturehook/gateway/internal/security"
 	"suturehook/gateway/internal/store"
+	"suturehook/gateway/internal/ws"
 )
 
 const maxBodyBytes = 1 << 20
@@ -40,6 +41,7 @@ type Handler struct {
 	AllowPrivate bool
 	Client       *http.Client
 	Engine       healer.Evaluator
+	Events       ws.Publisher
 }
 
 // NewHandler builds a handler with a 10 second downstream client.
@@ -174,6 +176,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"})
 			return
 		}
+		h.publish(ws.Event{Type: "ingress.delivered", At: time.Now().UTC(), RouteID: route.ID, EventID: eventID, Status: "delivered"})
 		httpx.JSON(w, http.StatusOK, map[string]any{
 			"status":      "delivered",
 			"event_id":    eventID,
@@ -223,6 +226,7 @@ func (h *Handler) quarantine(w http.ResponseWriter, r *http.Request, routeID, ev
 	h.audit(r.Context(), "event.quarantined_dlq", "webhook_event", eventID, map[string]any{
 		"route_id": routeID, "http_status": status, "reason": reason,
 	})
+	h.publish(ws.Event{Type: "ingress.quarantined", At: time.Now().UTC(), RouteID: routeID, EventID: eventID, Status: "dlq", Detail: reason})
 	httpx.JSON(w, http.StatusAccepted, map[string]any{
 		"status": "quarantined", "event_id": eventID, "reason": reason,
 	})
@@ -262,6 +266,12 @@ func (h *Handler) client() *http.Client {
 		return h.Client
 	}
 	return newClient(h.AllowPrivate)
+}
+
+func (h *Handler) publish(ev ws.Event) {
+	if h.Events != nil {
+		h.Events.Publish(ev)
+	}
 }
 
 func (h *Handler) audit(ctx context.Context, action, resourceType, resourceID string, metadata map[string]any) {

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,14 +36,18 @@ type Config struct {
 	LLMProvider            string
 	LLMAPIKey              string
 	LLMModel               string
+	ControlUser            string
+	ControlPassword        string
+	ControlPassHash        string
+	ControlRole            string
 	RateLimitRPS           float64
 	RateLimitBurst         float64
 }
 
 // String omits secret values.
 func (c Config) String() string {
-	return fmt.Sprintf("env=%s port=%s origins=%d database_set=%t payload_key_set=%t policy_engine_set=%t allow_private_downstream=%t",
-		c.Env, c.Port, len(c.AllowedOrigins), c.DatabaseURL != "", len(c.PayloadKey) == 32, c.PolicyEngineURL != "", c.AllowPrivateDownstream)
+	return fmt.Sprintf("env=%s port=%s origins=%d database_set=%t payload_key_set=%t policy_engine_set=%t allow_private_downstream=%t control_user_set=%t",
+		c.Env, c.Port, len(c.AllowedOrigins), c.DatabaseURL != "", len(c.PayloadKey) == 32, c.PolicyEngineURL != "", c.AllowPrivateDownstream, c.ControlUser != "")
 }
 
 // Load reads environment variables. APP_ENV must be set. Only the exact value
@@ -105,6 +110,25 @@ func Load() (Config, error) {
 		problems = append(problems, err)
 	}
 
+	controlUser := strings.TrimSpace(os.Getenv("CONTROL_API_USER"))
+	controlPassword := os.Getenv("CONTROL_API_PASSWORD")
+	controlHash := strings.TrimSpace(os.Getenv("CONTROL_API_PASS_HASH"))
+	controlRole := strings.TrimSpace(os.Getenv("CONTROL_API_ROLE"))
+	if controlRole == "" {
+		controlRole = "operator"
+	}
+	switch controlRole {
+	case "viewer", "operator", "admin":
+	default:
+		problems = append(problems, errors.New("CONTROL_API_ROLE is invalid"))
+	}
+	if controlHash != "" && !validPassHash(controlHash) {
+		problems = append(problems, errors.New("CONTROL_API_PASS_HASH must be a sha256 hex digest"))
+	}
+	if !dev && (controlUser == "" || (controlPassword == "" && controlHash == "")) {
+		problems = append(problems, errors.New("CONTROL_API_USER and CONTROL_API_PASSWORD or CONTROL_API_PASS_HASH are required"))
+	}
+
 	if len(problems) > 0 {
 		return Config{}, errors.Join(problems...)
 	}
@@ -122,6 +146,10 @@ func Load() (Config, error) {
 		LLMProvider:            llmProvider(os.Getenv("LLM_PROVIDER")),
 		LLMAPIKey:              llmAPIKey(os.Getenv("LLM_PROVIDER"), os.Getenv("OPENROUTER_API_KEY"), os.Getenv("GEMINI_API_KEY")),
 		LLMModel:               strings.TrimSpace(os.Getenv("LLM_MODEL")),
+		ControlUser:            controlUser,
+		ControlPassword:        controlPassword,
+		ControlPassHash:        controlHash,
+		ControlRole:            controlRole,
 		RateLimitRPS:           defaultRateLimitRPS,
 		RateLimitBurst:         defaultBurst,
 	}, nil
@@ -260,6 +288,14 @@ func normalizeOrigin(raw string) (string, error) {
 		return "", fmt.Errorf("ALLOWED_ORIGINS contains an invalid origin %q", raw)
 	}
 	return u.Scheme + "://" + u.Host, nil
+}
+
+func validPassHash(raw string) bool {
+	if len(raw) != hex.EncodedLen(32) {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
 }
 
 func parseOptionalHTTPURL(raw string) (string, error) {

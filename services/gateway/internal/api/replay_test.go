@@ -7,23 +7,30 @@ import (
 	"strings"
 	"testing"
 
+	"suturehook/gateway/internal/auth"
 	"suturehook/gateway/internal/replay"
 	"suturehook/gateway/internal/store"
 )
 
 func TestDecisionConflictAndRollback(t *testing.T) {
 	id := "11111111-1111-1111-1111-111111111111"
-	handler := &Handler{Gate: &gateFake{err: store.ErrAlreadyDecided}}
+	gate := &gateFake{err: store.ErrAlreadyDecided}
+	handler := &Handler{Gate: gate}
 	req := httptest.NewRequest(http.MethodPost, "/api/approvals/"+id+"/decision", strings.NewReader(`{"decision":"approved","decided_by":"ada"}`))
+	req = req.WithContext(auth.WithActor(req.Context(), "operator-1", "admin"))
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("decision status = %d body=%s", rr.Code, rr.Body.String())
 	}
+	if gate.decidedBy != "operator-1" {
+		t.Fatalf("decided_by = %q", gate.decidedBy)
+	}
 
-	gate := &gateFake{}
+	gate = &gateFake{}
 	handler.Gate = gate
 	req = httptest.NewRequest(http.MethodPost, "/api/routes/"+id+"/rollback", nil)
+	req = req.WithContext(auth.WithActor(req.Context(), "operator-1", "admin"))
 	rr = httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK || !gate.rolled {
@@ -40,11 +47,15 @@ func TestDecisionConflictAndRollback(t *testing.T) {
 }
 
 type gateFake struct {
-	err    error
-	rolled bool
+	err       error
+	rolled    bool
+	decidedBy string
 }
 
-func (g *gateFake) DecideApproval(context.Context, string, store.DecisionInput) error { return g.err }
+func (g *gateFake) DecideApproval(_ context.Context, _ string, in store.DecisionInput) error {
+	g.decidedBy = in.DecidedBy
+	return g.err
+}
 func (g *gateFake) RollbackRouteTransform(context.Context, string, string) error {
 	g.rolled = true
 	return nil

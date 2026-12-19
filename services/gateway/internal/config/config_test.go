@@ -15,6 +15,10 @@ func setEnv(t *testing.T, values map[string]string) {
 		"ALLOWED_ORIGINS",
 		"GATEWAY_PORT",
 		"POLICY_ENGINE_URL",
+		"CONTROL_API_USER",
+		"CONTROL_API_PASSWORD",
+		"CONTROL_API_PASS_HASH",
+		"CONTROL_API_ROLE",
 	}
 	for _, key := range keys {
 		t.Setenv(key, "")
@@ -56,7 +60,7 @@ func TestLoadUnsetEnvFailClosed(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	msg := err.Error()
-	for _, needle := range []string{"APP_ENV", "DATABASE_URL", "JWT_SECRET", "PAYLOAD_ENC_KEY", "ALLOWED_ORIGINS"} {
+	for _, needle := range []string{"APP_ENV", "DATABASE_URL", "JWT_SECRET", "PAYLOAD_ENC_KEY", "ALLOWED_ORIGINS", "CONTROL_API_USER"} {
 		if !strings.Contains(msg, needle) {
 			t.Errorf("error %q does not mention %s", msg, needle)
 		}
@@ -71,7 +75,7 @@ func TestLoadProductionRequiresSecrets(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	msg := err.Error()
-	for _, needle := range []string{"DATABASE_URL", "JWT_SECRET", "PAYLOAD_ENC_KEY", "ALLOWED_ORIGINS"} {
+	for _, needle := range []string{"DATABASE_URL", "JWT_SECRET", "PAYLOAD_ENC_KEY", "ALLOWED_ORIGINS", "CONTROL_API_USER"} {
 		if !strings.Contains(msg, needle) {
 			t.Errorf("error %q does not mention %s", msg, needle)
 		}
@@ -104,13 +108,16 @@ func TestLoadProductionRejectsPlaceholderAndWildcard(t *testing.T) {
 
 func TestLoadProductionAcceptsExplicitSecrets(t *testing.T) {
 	setEnv(t, map[string]string{
-		"APP_ENV":           "production",
-		"DATABASE_URL":      "postgresql://suturehook:local-dev-only@db.internal:5432/suturehook",
-		"JWT_SECRET":        strings.Repeat("j", 32),
-		"PAYLOAD_ENC_KEY":   strings.Repeat("ab", 32),
-		"ALLOWED_ORIGINS":   "https://console.example.com, http://localhost:3000",
-		"GATEWAY_PORT":      "9090",
-		"POLICY_ENGINE_URL": "https://policy.internal:8090",
+		"APP_ENV":              "production",
+		"DATABASE_URL":         "postgresql://suturehook:local-dev-only@db.internal:5432/suturehook",
+		"JWT_SECRET":           strings.Repeat("j", 32),
+		"PAYLOAD_ENC_KEY":      strings.Repeat("ab", 32),
+		"ALLOWED_ORIGINS":      "https://console.example.com, http://localhost:3000",
+		"GATEWAY_PORT":         "9090",
+		"POLICY_ENGINE_URL":    "https://policy.internal:8090",
+		"CONTROL_API_USER":     "operator",
+		"CONTROL_API_PASSWORD": "production-password",
+		"CONTROL_API_ROLE":     "admin",
 	})
 
 	cfg, err := Load()

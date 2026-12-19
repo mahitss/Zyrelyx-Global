@@ -15,6 +15,7 @@ import (
 	"suturehook/gateway/internal/ingress"
 	"suturehook/gateway/internal/security"
 	"suturehook/gateway/internal/store"
+	"suturehook/gateway/internal/ws"
 )
 
 // ErrNoDLQ means the route has no quarantined events to canary.
@@ -47,6 +48,7 @@ type Worker struct {
 	Engine       healer.Evaluator
 	AllowPrivate bool
 	Client       *http.Client
+	Events       ws.Publisher
 }
 
 // Replay canaries the oldest DLQ event and drains the queue only after success.
@@ -83,11 +85,13 @@ func (w *Worker) Replay(ctx context.Context, routeID, transformID string) (Resul
 			Status: "dlq", HTTPStatus: statusPtr(status), ErrorReason: reason,
 		})
 		w.audit(ctx, "canary.failed", canary.ID, map[string]any{"route_id": routeID, "transform_id": transformID, "reason": reason})
+		w.publish(ws.Event{Type: "replay.completed", At: time.Now().UTC(), RouteID: routeID, EventID: canary.ID, Status: "canary_failed", Detail: reason})
 		return Result{Status: "canary_failed", CanaryEventID: canary.ID, Reason: reason}, nil
 	}
 	if err := w.Store.PromoteTransformVersion(ctx, routeID, transformID, version.Version); err != nil {
 		return Result{}, err
 	}
+	w.publish(ws.Event{Type: "transform.promoted", At: time.Now().UTC(), RouteID: routeID, Status: "active", Detail: transformID})
 	if err := w.Store.UpdateEventDelivery(ctx, canary.ID, store.Delivery{
 		Status: "delivered", HTTPStatus: statusPtr(status),
 	}); err != nil {
@@ -112,6 +116,7 @@ func (w *Worker) Replay(ctx context.Context, routeID, transformID string) (Resul
 	w.audit(ctx, "replay.completed", transformID, map[string]any{
 		"route_id": routeID, "drained": drained, "failed": failed,
 	})
+	w.publish(ws.Event{Type: "replay.completed", At: time.Now().UTC(), RouteID: routeID, Status: "promoted", Detail: transformID})
 	return Result{Status: "promoted", CanaryEventID: canary.ID, Drained: drained, Failed: failed}, nil
 }
 
@@ -139,6 +144,12 @@ func (w *Worker) client() *http.Client {
 		return w.Client
 	}
 	return ingress.NewDownstreamClient(w.AllowPrivate)
+}
+
+func (w *Worker) publish(ev ws.Event) {
+	if w.Events != nil {
+		w.Events.Publish(ev)
+	}
 }
 
 func (w *Worker) audit(ctx context.Context, action, resourceID string, metadata map[string]any) {
