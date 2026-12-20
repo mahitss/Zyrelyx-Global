@@ -37,6 +37,7 @@ import { HealingTracePanel } from "./HealingTracePanel";
 import { LoginView } from "./LoginView";
 import { RoutesPanel } from "./RoutesPanel";
 import { SimulatorBar } from "./SimulatorBar";
+import { TelemetryStrip } from "./TelemetryStrip";
 import { TopologyMount } from "./TopologyMount";
 
 export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
@@ -57,6 +58,7 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [liveEvent, setLiveEvent] = useState<LiveEvent | null>(null);
+  const [coldStart, setColdStart] = useState(false);
   const selectedId = useRef<string | null>(null);
   const refreshInFlight = useRef(false);
   const refreshQueued = useRef(false);
@@ -108,7 +110,16 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
         setActor(null);
         return;
       }
-      setLoadError(cause instanceof ApiError ? cause.message : "Console data failed to load.");
+      const isNetworkOrServerError =
+        !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500;
+      setLoadError(
+        isNetworkOrServerError
+          ? "Gateway may be waking up—retrying..."
+          : cause instanceof ApiError
+            ? cause.message
+            : "Console data failed to load.",
+      );
+      setColdStart(isNetworkOrServerError);
     } finally {
       refreshInFlight.current = false;
       setLoading(false);
@@ -149,6 +160,16 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
     }, 0);
     return () => clearTimeout(timer);
   }, [actor, routeFilter, statusFilter]);
+
+  useEffect(() => {
+    if (!coldStart) return;
+    const timer = setTimeout(() => {
+      setColdStart(false);
+      setLoadError("");
+      void refreshRef.current();
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [coldStart]);
 
   const stream = useEventStream(Boolean(actor), (event) => {
     setLiveEvent(event);
@@ -195,12 +216,37 @@ export function ConsoleApp({ gatewayUrl }: { gatewayUrl: string }) {
   return (
     <main className="shell console-shell">
       <Header actor={actor} gatewayUrl={gatewayUrl} stream={stream} onLogout={() => void onLogout()} />
+      <TelemetryStrip
+        routes={routes}
+        events={events}
+        pendingApprovals={pending.length}
+        verification={verification}
+        stream={stream}
+      />
       {loadError ? (
-        <p className="form-error" role="alert">
+        <div className="load-error-banner" role="alert">
           {loadError}
-        </p>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              setLoadError("");
+              setColdStart(false);
+              void refresh();
+            }}
+          >
+            Retry
+          </button>
+        </div>
       ) : null}
-      <SimulatorBar routes={routes} canSend={mutable} onSent={() => void refresh()} />
+      <SimulatorBar
+        routes={routes}
+        events={events}
+        pending={pending}
+        staged={staged}
+        canSend={mutable}
+        onSent={() => void refresh()}
+      />
       <section className="panel topology-panel" aria-labelledby="topology-title">
         <div className="panel-head">
           <h2 id="topology-title">Live topology</h2>

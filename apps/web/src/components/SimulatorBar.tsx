@@ -3,7 +3,9 @@
 import { useState } from "react";
 
 import { ApiError, formatJson, sendScenario } from "@/src/lib/api";
-import type { RouteRecord, Scenario, SimulatorResult } from "@/src/lib/types";
+import type { Approval, EventRecord, HealingRun, RouteRecord, Scenario, SimulatorResult } from "@/src/lib/types";
+
+import { DemoStepper } from "./DemoStepper";
 
 const SCENARIOS: Array<{ id: Scenario; label: string }> = [
   { id: "valid", label: "Valid Order" },
@@ -11,17 +13,25 @@ const SCENARIOS: Array<{ id: Scenario; label: string }> = [
   { id: "drift_missing_required", label: "Drift: Missing Required" },
 ];
 
+type StagedItem = { run: HealingRun };
+
 export function SimulatorBar({
   routes,
+  events,
+  pending,
+  staged,
   canSend,
   onSent,
 }: {
   routes: RouteRecord[];
+  events: EventRecord[];
+  pending: Approval[];
+  staged: StagedItem[];
   canSend: boolean;
   onSent: () => void;
 }) {
   const [slug, setSlug] = useState("");
-  const [pending, setPending] = useState<Scenario | "">("");
+  const [pendingScenario, setPending] = useState<Scenario | "">("");
   const [result, setResult] = useState<SimulatorResult | null>(null);
   const [error, setError] = useState("");
   const selected = slug || routes[0]?.slug || "";
@@ -48,6 +58,7 @@ export function SimulatorBar({
         <h2 id="simulator-title">Producer simulator</h2>
         <p>Signed webhooks are posted through this gateway&apos;s ingress.</p>
       </div>
+      <DemoStepper routes={routes} events={events} pending={pending} staged={staged} />
       <div className="simulator-row">
         <label>
           Route
@@ -64,10 +75,10 @@ export function SimulatorBar({
           <button
             key={scenario.id}
             type="button"
-            disabled={!canSend || !selected || pending !== ""}
+            disabled={!canSend || !selected || pendingScenario !== ""}
             onClick={() => void fire(scenario.id)}
           >
-            {pending === scenario.id ? "Sending" : scenario.label}
+            {pendingScenario === scenario.id ? "Sending" : scenario.label}
           </button>
         ))}
       </div>
