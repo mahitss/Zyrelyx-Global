@@ -75,7 +75,7 @@ The contract agent diffs `redacted_payload` against `expected_schema`. The synth
 
 `POST /api/approvals/{id}/decision` with `{"decision":"approved"|"rejected","decided_by":"...","note":"..."}` updates the approval, the transform version, and the healing run in one transaction. Approved moves the version to `staged` and the run to `completed`. Rejected marks both rejected and failed. A second decision returns 409.
 
-`POST /api/routes/{id}/transforms/{transform_id}/replay` accepts only `staged` or `active` versions. It decrypts the oldest DLQ payload in memory, runs `POST /v1/evaluate`, and forwards the transformed body with the original `Idempotency-Key` and `X-SutureHook-Replayed: true`. A canary `2xx` promotes that version to `active`, sets `routes.active_transform_version`, marks the canary delivered, and drains the rest of the DLQ in `created_at` order. A canary failure leaves the version unpromoted, keeps the event in `dlq`, audits `canary.failed`, and returns 422.
+`POST /api/routes/{id}/transforms/{transform_id}/replay` accepts `staged`, `active`, and `rolled_back` versions. It decrypts the oldest DLQ payload in memory, runs `POST /v1/evaluate`, and forwards the transformed body with the original `Idempotency-Key` and `X-SutureHook-Replayed: true`. A canary `2xx` promotes that version to `active`, sets `routes.active_transform_version`, marks the canary delivered, and drains the rest of the DLQ in `created_at` order. A canary failure leaves the version unpromoted, keeps the event in `dlq`, audits `canary.failed`, and returns 422. A `rolled_back` version with an empty DLQ is promoted directly: it was already verified and live, and its quarantined rows were delivered by the earlier drain.
 
 While a route has an active version, `POST /ingress/{slug}` applies those rules through the same sandbox before forwarding. If the sandbox is unreachable or the transformed payload fails schema validation, the event is quarantined instead of being sent downstream.
 
@@ -86,6 +86,8 @@ Decrypted payloads are not logged and are not returned by read APIs.
 ## Control-plane auth, live events, and the producer simulator (M003.1)
 
 Every `/api/*` route except `POST /api/auth/login` requires an HS256 JWT. `GET /healthz`, `GET /readyz`, and `POST /ingress/{slug}` stay outside that check. Ingress still requires the route HMAC.
+
+Because production session cookies are `SameSite=None`, any `/api/*` request that carries an `Origin` header outside `ALLOWED_ORIGINS` is rejected with 403 before authentication. Requests without an `Origin` (server-to-server calls) are unaffected, and `GET`, `HEAD`, and preflights are never blocked.
 
 The token is signed and verified with `crypto/hmac` and `hmac.Equal`. The header must be `alg=HS256`. `none`, a bad signature, a missing `sub` or `role`, a future `iat`, and an expired `exp` all return 401. Roles are `viewer`, `operator`, and `admin`.
 
@@ -117,6 +119,28 @@ Operator actions call the real control API: simulator send, route create and rol
 
 The console CSP `connect-src` allows `'self'`, the `NEXT_PUBLIC_GATEWAY_URL` origin, and the matching `ws` or `wss` origin.
 
+## Production hardening and console surfaces (M005.1)
+
+Stale-event reaper. A `reaper.Worker` polls `ReapStaleReceived` on a configurable interval (default 30s) and moves `received` events older than the stale threshold (default 120s) into the DLQ with `error_reason = 'reaped_stale_received'`. Each reap is audited as `event.reaped_dlq` by actor `reaper`. Wired into `cmd/suturehook/main.go`; configured via `REAPER_INTERVAL_SECONDS` and `REAPER_STALE_SECONDS`.
+
+Audit chain verifier. `GET /api/audit-logs/verify` recomputes the Postgres audit-trigger hash for every `audit_logs` row in id order and returns `{ valid, checked_count, head_hash, broken_at_id }`. The `AuditLogPanel` renders "Chain Verified · N entries" when valid and "Tamper Detected · id N" on mismatch. Viewer-role access is granted in `auth/rbac.go`.
+
+DLQ clusters strip. `GET /api/events/clusters?route_id=` groups `dlq` events by `error_reason` via `ListDLQClusters`, ordered by count then latest timestamp. The `EventsPanel` renders a `cluster-strip` of cluster cards, each with a "Heal Cluster" button that triggers `healEvent` on the cluster's latest event; the button is disabled for viewer sessions.
+
+Side-by-side diff. The `ApprovalInbox` renders each pending approval with a `diff` block showing `redacted_payload` next to `transformed_payload` from the verification report, plus declarative rules and a blast-radius meter.
+
+Chaos test. `TestConcurrentWebhookChaosSettlesCleanly` runs 24 concurrent workers against ingress across valid, drift, bad-signature, and oversized-body scenarios and asserts each event settles to `delivered` or `dlq` with the expected split.
+
+### Verification (M005.1)
+
+- `go test ./...` — pass, including `middleware/origin` and `replay rolled_back` tests.
+- `npx tsc --noEmit` — pass.
+- `npx eslint .` — pass.
+- `npx next build` — pass (Next.js 16.5.3 Turbopack).
+- `cargo check --locked` — finished.
+- Live browser check — not possible: Docker daemon down, no Postgres on localhost:5432, no web/gateway ports running. Targeted component checks confirmed the three surfaces exist and wire correctly (`ApprovalInbox.tsx` diff, `AuditLogPanel.tsx` badge, `EventsPanel.tsx` cluster strip + Heal Cluster button, wired in `ConsoleApp.tsx` via `listClusters`/`verifyAudit`; backend `handler.go`, `store/clusters.go`, `store/audit_verify.go`, `reaper/reaper.go`).
+- Live Postgres concurrent chaos test — not verified (no Postgres available). Remaining follow-up.
+
 ## Still out of scope
 
-No further console milestone is defined here.
+No further console milestone beyond M005.1 is defined here.

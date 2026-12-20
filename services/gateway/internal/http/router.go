@@ -86,7 +86,9 @@ func New(cfg config.Config, deps Dependencies) http.Handler {
 				Store: deps.Store, Box: deps.Box, Engine: engine, AllowPrivate: allowPrivate, Events: hub,
 			}
 		}
-		mux.Handle("/api/", auth.Middleware([]byte(cfg.JWTSecret), apiHandler))
+		// Session cookies are SameSite=None in production, so writes from a
+		// foreign origin must be rejected before the JSON body is decoded.
+		mux.Handle("/api/", middleware.SameOrigin(cfg.AllowedOrigins)(auth.Middleware([]byte(cfg.JWTSecret), apiHandler)))
 		mux.Handle("POST /ingress/{slug}", ingressHandler)
 	}
 

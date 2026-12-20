@@ -104,6 +104,8 @@ To run processes without Compose, set `APP_ENV=dev` and the variables in `.env.e
 ## Security and limitations
 
 - Non-dev startup fails closed when required secrets are missing, short, or placeholders. `ALLOWED_ORIGINS=*` is rejected.
+- A write to `/api/*` that presents an `Origin` outside `ALLOWED_ORIGINS` is rejected with 403. This is what stops a cross-site form from using the `SameSite=None` session cookie.
+- The policy engine serves each connection on its own thread, capped at 64 concurrent connections. One stalled client cannot block other callers.
 - Ingress signatures use HMAC-SHA256 and `hmac.Equal`.
 - Control-plane tokens are HS256. `alg=none`, a bad signature, expiry, and an unknown role are rejected.
 - Read APIs return `redacted_payload`, not `original_payload_enc`.

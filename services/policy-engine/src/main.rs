@@ -5,7 +5,13 @@
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
+/// Concurrent connection ceiling. Each accepted connection gets a thread, so a
+/// stalled client must never block the accept loop or starve other callers.
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 
 fn main() {
     if let Err(err) = suturehook_policy_engine::self_check() {
@@ -38,17 +44,31 @@ fn main() {
 fn serve(port: u16) -> std::io::Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     eprintln!("policy-engine listening on {port}");
+    let active = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         match conn {
             Ok(stream) => {
-                if let Err(err) = handle(stream) {
-                    eprintln!("client: {err}");
+                if active.load(Ordering::SeqCst) >= MAX_CONCURRENT_CONNECTIONS {
+                    reject_overloaded(stream);
+                    continue;
                 }
+                active.fetch_add(1, Ordering::SeqCst);
+                let active = Arc::clone(&active);
+                std::thread::spawn(move || {
+                    if let Err(err) = handle(stream) {
+                        eprintln!("client: {err}");
+                    }
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
             }
             Err(err) => eprintln!("accept: {err}"),
         }
     }
     Ok(())
+}
+
+fn reject_overloaded(mut stream: TcpStream) {
+    let _ = write_json(&mut stream, 503, true, r#"{"error":"overloaded"}"#);
 }
 
 fn handle(mut stream: TcpStream) -> std::io::Result<()> {
@@ -137,6 +157,8 @@ fn write_json(
         400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     let headers = format!(
