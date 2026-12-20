@@ -596,3 +596,41 @@ ok  	suturehook/gateway/internal/http/middleware	4.390s
 
 - The exemption was unit-tested. It was not rechecked against a live Compose console session.
 - Hosted deployment is still unverified.
+
+## M005.1 — Stale-event reaper, audit chain verifier, DLQ clusters, diff UI, and chaos test
+
+- Date: 2026-12-20
+- Branch: `feat/m005-1-production-hardening`
+- Starting SHA: `e0ef93c` on `main`
+
+### Scope
+
+Production hardening console surfaces and reliability: stale-event reaper that moves old `received` events into the DLQ; audit chain hash verification endpoint; DLQ error-cluster strip with a `Heal Cluster` button; side-by-side redacted vs. transformed payload diff in the approval inbox; and a concurrent webhook chaos e2e test.
+
+### Decisions
+
+- Reaper worker runs on a configurable interval (default 30s) with a configurable stale threshold (default 120s), audits each reap as `event.reaped_dlq`, and is started in `cmd/suturehook/main.go`.
+- Audit chain verification recomputes each row's hash in id order and reports the first broken entry; exposed as `GET /api/audit-logs/verify` and readable by `viewer` role.
+- DLQ clusters group `dlq` events by `error_reason` via `ListDLQClusters`, ordered by count then latest timestamp; the cluster-strip `Heal Cluster` button heals the cluster's latest event and is disabled for viewers.
+- Approval inbox diff shows `redacted_payload` beside `transformed_payload` from the verification report.
+- Chaos test uses 24 concurrent workers across valid, drift, bad-signature, and oversized-body scenarios and asserts a 6/6 delivered/DLQ split.
+- Live browser check and live Postgres chaos test are deferred: Docker daemon is down and no Postgres or gateway ports are running; targeted component checks stand in.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `go test ./...` | Pass, including `middleware/origin` and `replay rolled_back` tests |
+| `npx tsc --noEmit` | Pass |
+| `npx eslint .` | Pass |
+| `npx next build` | Pass (Next.js 16.5.3 Turbopack) |
+| `cargo check --locked` | Finished |
+| Targeted component check (3 M005.1 UI surfaces) | Pass: `ApprovalInbox.tsx` diff, `AuditLogPanel.tsx` badge, `EventsPanel.tsx` cluster strip + Heal Cluster button, wired in `ConsoleApp.tsx` |
+| Live browser check | Not run — Docker daemon down, no Postgres, no ports running |
+| Live Postgres concurrent chaos test | Not run — no Postgres on localhost:5432 |
+
+### Follow-ups
+
+- Live browser check against a running stack (audit badge, DLQ clusters strip + Heal Cluster, side-by-side diff).
+- Live Postgres concurrent chaos test (`TestConcurrentWebhookChaosSettlesCleanly`).
+- Hosted Vercel, Render, and Supabase deployment is still unverified.
