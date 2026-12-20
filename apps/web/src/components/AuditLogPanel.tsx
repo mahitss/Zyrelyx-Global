@@ -2,6 +2,7 @@
 
 import { formatJson } from "@/src/lib/api";
 import type { AuditEntry, AuditVerify } from "@/src/lib/types";
+import { CopyButton } from "./CopyButton";
 
 export function AuditLogPanel({
   entries,
@@ -53,7 +54,10 @@ export function AuditLogPanel({
                   {entry.resource_id ? ` ${entry.resource_id}` : ""}
                   <pre>{formatJson(entry.metadata)}</pre>
                 </td>
-                <td className="hash">{entry.entry_hash}</td>
+                <td className="hash" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {entry.entry_hash}
+                  <CopyButton text={entry.entry_hash} />
+                </td>
                 <td className="hash">{entry.prev_hash}</td>
               </tr>
             ))}

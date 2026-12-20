@@ -634,3 +634,40 @@ Production hardening console surfaces and reliability: stale-event reaper that m
 - Live browser check against a running stack (audit badge, DLQ clusters strip + Heal Cluster, side-by-side diff).
 - Live Postgres concurrent chaos test (`TestConcurrentWebhookChaosSettlesCleanly`).
 - Hosted Vercel, Render, and Supabase deployment is still unverified.
+
+## M006.1 — Final app polish: live telemetry strip, guided demo stepper, copy helpers, cold-start UX
+
+- Date: 2026-12-20
+- Branch: `feat/m006-1-final-app-polish`
+- Starting SHA: `2dffdf9` on `main`
+
+### Scope
+
+Final pre-deploy polish for a judge-ready demo experience: a live telemetry strip under the header, a collapsible guided demo stepper inside the simulator bar, copy-to-clipboard buttons for route slug / ingress URL / event_id / head_hash, and graceful cold-start retry messaging for transient gateway failures.
+
+### Decisions
+
+- All telemetry values are computed strictly from real loaded API state (`routes`, `events`, `pending` approvals, `verification`, WebSocket `stream` state). No fake metrics, no hardcoded counts.
+- Demo stepper computes step completion from real state: route created → valid order delivered → drift quarantined → heal/approve → canary replay active transform.
+- Copy buttons use the Clipboard API with `navigator.clipboard.writeText` and show brief "Copied" feedback. Wired into `RoutesPanel` (route slug + downstream URL), `EventsPanel` (event_id), and `AuditLogPanel` (entry_hash).
+- Cold-start detection: network errors (status 0) and 5xx responses show "Gateway may be waking up—retrying..." with a retry button and auto-retry after 5 seconds.
+- Zero new npm or Go/Rust dependencies. All design tokens (`#050507`, `#0d0f14`, `#1c212b`, emerald/amber/crimson/cyan) preserved. `390px` mobile responsiveness intact.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| `npm run lint` | Pass (no warnings, no errors) |
+| `npx tsc --noEmit` | Pass |
+| `npm run build` | Pass (Next.js 16.5.3 Turbopack) |
+| `go vet ./...` | Pass |
+| `go test ./...` | Pass (all packages, including `middleware/origin` and `replay rolled_back`) |
+| `go build ./...` | Pass |
+| `cargo test` | Pass (9/9 tests) |
+| Security / RBAC | Zero `dangerouslySetInnerHTML`; `viewer`-role mutations remain disabled via `canMutate()`; no new dependencies |
+
+### Follow-ups
+
+- Live browser check against a running stack (telemetry strip, demo stepper, copy buttons, cold-start retry).
+- Live HTTPS smoke test against a deployed gateway.
+- Hosted Vercel, Render, and Supabase deployment is still unverified.

@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 
 import { ApiError, createRoute, rollbackRoute } from "@/src/lib/api";
 import type { RouteRecord } from "@/src/lib/types";
+import { CopyButton } from "./CopyButton";
 
 const DEFAULT_SCHEMA = `{
   "order_id": "string",
@@ -87,10 +88,14 @@ export function RoutesPanel({
           <li key={route.id}>
             <div>
               <strong>{route.name}</strong>
-              <p className="muted">
+              <p className="muted" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {route.slug} · {route.risk_tier} · {route.status}
+                <CopyButton text={route.slug} />
               </p>
-              <p className="muted">{route.downstream_url}</p>
+              <p className="muted" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {route.downstream_url}
+                <CopyButton text={route.downstream_url} />
+              </p>
             </div>
             <div className="row-actions">
               <span className="badge">

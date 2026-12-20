@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { ApiError, formatJson, healEvent } from "@/src/lib/api";
 import type { EventCluster, EventRecord, RouteRecord } from "@/src/lib/types";
+import { CopyButton } from "./CopyButton";
 
 const STATUSES = ["", "received", "delivered", "dlq", "healing", "replaying", "failed"];
 
@@ -97,6 +98,7 @@ export function EventsPanel({
           <li key={event.id}>
             <div>
               <span className={`badge status-${event.status}`}>{event.status}</span>
+              <CopyButton text={event.id} />
               <p className="muted">
                 HTTP {event.http_status ?? "—"} · {event.error_reason || "no error"} · attempt {event.attempt_count}
               </p>
