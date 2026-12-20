@@ -60,7 +60,8 @@ func (w *Worker) Replay(ctx context.Context, routeID, transformID string) (Resul
 	if version.RouteID != routeID {
 		return Result{}, store.ErrNotFound
 	}
-	if version.Status != "staged" && version.Status != "active" {
+	// rolled_back versions were live once: replaying one is the un-rollback path.
+	if version.Status != "staged" && version.Status != "active" && version.Status != "rolled_back" {
 		return Result{}, store.ErrInvalidState
 	}
 	downstream, schema, err := w.Store.GetRouteDelivery(ctx, routeID)
@@ -72,6 +73,17 @@ func (w *Worker) Replay(ctx context.Context, routeID, transformID string) (Resul
 		return Result{}, err
 	}
 	if len(events) == 0 {
+		// A rolled_back version has no quarantined rows left to canary (the
+		// earlier drain delivered them). It was already verified and live, so
+		// restore it directly instead of failing the un-rollback.
+		if version.Status == "rolled_back" {
+			if err := w.Store.PromoteTransformVersion(ctx, routeID, transformID, version.Version); err != nil {
+				return Result{}, err
+			}
+			w.publish(ws.Event{Type: "transform.promoted", At: time.Now().UTC(), RouteID: routeID, Status: "active", Detail: transformID})
+			w.publish(ws.Event{Type: "replay.completed", At: time.Now().UTC(), RouteID: routeID, Status: "promoted", Detail: transformID})
+			return Result{Status: "promoted", Drained: 0, Failed: 0}, nil
+		}
 		return Result{}, ErrNoDLQ
 	}
 	var rules []healer.Rule

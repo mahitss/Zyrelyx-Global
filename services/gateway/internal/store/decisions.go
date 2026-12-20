@@ -106,7 +106,7 @@ func (s *Store) PromoteTransformVersion(ctx context.Context, routeID, transformI
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE transform_versions SET status = 'active'
-		WHERE id = $1::uuid AND route_id = $2::uuid AND status IN ('staged', 'active')`, transformID, routeID)
+		WHERE id = $1::uuid AND route_id = $2::uuid AND status IN ('staged', 'active', 'rolled_back')`, transformID, routeID)
 	if err != nil {
 		return err
 	}

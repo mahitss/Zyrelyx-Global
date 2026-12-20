@@ -26,6 +26,39 @@ func TestReplayRejectsPendingTransform(t *testing.T) {
 	}
 }
 
+func TestReplayRestoresRolledBackWithoutDLQ(t *testing.T) {
+	repo := readyRepo("http://downstream.invalid", "")
+	repo.version.Status = "rolled_back"
+	repo.queue = nil
+	worker := &Worker{Store: repo, Box: testBox(t), Engine: okEngine{}}
+	result, err := worker.Replay(context.Background(), "r1", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "promoted" || !repo.promoted || result.Drained != 0 {
+		t.Fatalf("result=%#v promoted=%v", result, repo.promoted)
+	}
+}
+
+func TestReplayRestoresRolledBackThroughCanary(t *testing.T) {
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer downstream.Close()
+	box := testBox(t)
+	cipher := mustEncrypt(t, box, []byte(`{"buyer_email":"ada@example.com","amount_cents":"129.50"}`))
+	repo := readyRepo(downstream.URL, cipher)
+	repo.version.Status = "rolled_back"
+	worker := &Worker{Store: repo, Box: box, Engine: okEngine{payload: json.RawMessage(`{"customer_email":"ada@example.com","amount_cents":12950}`)}, Client: downstream.Client()}
+	result, err := worker.Replay(context.Background(), "r1", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "promoted" || !repo.promoted || result.Drained != 1 {
+		t.Fatalf("result=%#v promoted=%v", result, repo.promoted)
+	}
+}
+
 func TestCanaryFailureDoesNotPromote(t *testing.T) {
 	hits := 0
 	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
