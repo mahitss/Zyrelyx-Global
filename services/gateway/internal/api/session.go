@@ -12,10 +12,9 @@ import (
 func sessionCookie(value string, dev bool, maxAge int) *http.Cookie {
 	cookie := &http.Cookie{
 		Name: "suturehook_session", Value: value, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: false, MaxAge: maxAge,
+		SameSite: http.SameSiteNoneMode, Secure: false, MaxAge: maxAge,
 	}
 	if !dev {
-		cookie.SameSite = http.SameSiteNoneMode
 		cookie.Secure = true
 	}
 	return cookie
