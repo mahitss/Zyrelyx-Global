@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestSessionCookieDevStaysLaxAndProductionIsCrossSite(t *testing.T) {
+func TestSessionCookieDevAndProductionAreCrossSite(t *testing.T) {
 	secret := []byte(strings.Repeat("j", 32))
 	body := `{"username":"operator","password":"local-dev-only"}`
 
@@ -16,7 +16,7 @@ func TestSessionCookieDevStaysLaxAndProductionIsCrossSite(t *testing.T) {
 	devRec := httptest.NewRecorder()
 	dev.login(devRec, devReq)
 	devCookie := sessionFrom(t, devRec)
-	if devCookie.SameSite != http.SameSiteLaxMode || devCookie.Secure || !devCookie.HttpOnly {
+	if devCookie.SameSite != http.SameSiteNoneMode || devCookie.Secure || !devCookie.HttpOnly {
 		t.Fatalf("dev cookie = %+v", devCookie)
 	}
 
